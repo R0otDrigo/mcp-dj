@@ -1,0 +1,7 @@
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
+tools/portmidi_shim/*.so*
+.pytest_cache/
