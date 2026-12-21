@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MixxxControllerPreset mixxxVersion="2.4.0+" schemaVersion="1">
+    <info>
+        <name>MCP Bridge</name>
+        <author>mcp-dj</author>
+        <description>Lets the mcp-dj MCP server (an AI) control Mixxx through SysEx messages on a virtual MIDI port (loopMIDI on Windows). Can run next to your physical controller's mapping.</description>
+        <devices>
+            <product protocol="midi" vendor_id="0" product_id="0"/>
+        </devices>
+    </info>
+    <controller id="MCP Bridge">
+        <scriptfiles>
+            <file filename="MCP_Bridge.js" functionprefix="MCPBridge"/>
+        </scriptfiles>
+        <controls>
+            <!-- every SysEx message goes to the script (Mixxx MIDI routes SysEx by status 0xF0) -->
+            <control>
+                <group>[Master]</group>
+                <key>MCPBridge.incomingData</key>
+                <status>0xF0</status>
+                <midino>0xFF</midino>
+                <options>
+                    <script-binding/>
+                </options>
+            </control>
+        </controls>
+        <outputs/>
+    </controller>
+</MixxxControllerPreset>
