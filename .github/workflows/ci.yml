@@ -1,0 +1,17 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 nodejs
+      - name: tests
+        run: uv run --python 3.12 --extra dev --extra analysis pytest -q
+      - name: build VirtualDJ plugin (Windows x64 DLL)
+        run: sh vdj_plugin/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MCPBridgeVDJ
+          path: mcpdj/vdj_plugin_bin/MCPBridgeVDJ.dll
