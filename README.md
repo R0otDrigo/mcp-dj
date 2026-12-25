@@ -1,22 +1,20 @@
 # mcp-dj
 
-**Controla tu software de DJ con IA.** Servidor [MCP](https://modelcontextprotocol.io) para **Mixxx** y **VirtualDJ**, con un DJ automático que elige la siguiente canción por BPM, tonalidad y energía, y la mezcla con transiciones variadas. Incluye un panel web con chat para hablar con la IA que mezcla (Claude, un modelo local o sin IA).
+Servidor [MCP](https://modelcontextprotocol.io) para manejar Mixxx y VirtualDJ con una IA. Trae un DJ automático que elige la siguiente canción por BPM, tonalidad y energía y la mezcla con distintas transiciones, y un panel web con chat.
+
+Funciona con la IA que prefieras. Cualquier app compatible con MCP (Claude, Cursor, VS Code, Gemini CLI, LM Studio y otras) ve las herramientas `dj_*`. El chat del panel habla con Claude, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, modelos locales con Ollama o LM Studio, o cualquier servidor compatible con la API de OpenAI. También tiene un modo sin IA.
 
 ## Instalación rápida (Windows)
 
-Abre **PowerShell** y pega:
+Abre PowerShell y pega:
 
 ```powershell
 irm https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.ps1 | iex
 ```
 
-Instala [uv](https://docs.astral.sh/uv/) si falta, instala mcp-dj con su propio Python y abre el asistente `mcp-dj setup`, que te pregunta antes de cada cambio:
+El script instala [uv](https://docs.astral.sh/uv/) si no lo tienes, instala mcp-dj con su propio Python y abre el asistente `mcp-dj setup`. El asistente pregunta antes de cada cambio: qué programa usas (Mixxx, VirtualDJ o el simulador), copia el mapeo de Mixxx o el plugin gratuito de VirtualDJ, y registra mcp-dj en las apps de IA que encuentre en tu PC.
 
-1. qué programa usas (Mixxx, VirtualDJ o el simulador),
-2. copia el mapeo de Mixxx o el plugin gratuito de VirtualDJ,
-3. agrega mcp-dj a Claude Desktop y a Claude Code.
-
-Linux / macOS:
+En Linux o macOS:
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.sh | sh
@@ -30,12 +28,12 @@ mcp-dj web        # panel con chat en http://127.0.0.1:8765
 mcp-dj analyze    # (opcional) energía, primer beat, intro y outro con librosa
 ```
 
-Para Mixxx también necesitas [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) con un puerto llamado `MCP Bridge`. Guía completa paso a paso: [docs/INSTALACION-WINDOWS.md](docs/INSTALACION-WINDOWS.md).
+Para Mixxx también necesitas [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) con un puerto llamado `MCP Bridge`. La guía paso a paso está en [docs/INSTALACION-WINDOWS.md](docs/INSTALACION-WINDOWS.md).
 
 <details>
 <summary>Sin instalar nada (uvx) o con pip</summary>
 
-En `claude_desktop_config.json`:
+En la configuración MCP de tu app (por ejemplo `claude_desktop_config.json` o `~/.cursor/mcp.json`):
 
 ```json
 { "mcpServers": { "mcp-dj": { "command": "uvx",
@@ -45,14 +43,31 @@ En `claude_desktop_config.json`:
 Con pip, dentro de la carpeta del repo: `pip install -e ".[all]"` y luego `mcp-dj setup`.
 </details>
 
+## Conectarlo a tu app de IA
+
+mcp-dj es un servidor MCP por stdio. El comando es `mcp-dj serve --web` y sirve para cualquier app que hable MCP. `mcp-dj setup` lo agrega solo a Claude Desktop, Cursor, Windsurf, Gemini CLI, LM Studio, Claude Code y Codex CLI si están instalados.
+
+| App | Dónde va |
+|---|---|
+| Claude Desktop | `claude_desktop_config.json`, clave `mcpServers` |
+| Cursor | `~/.cursor/mcp.json`, clave `mcpServers` |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json`, clave `mcpServers` |
+| Gemini CLI | `~/.gemini/settings.json`, clave `mcpServers` |
+| LM Studio | `~/.lmstudio/mcp.json`, clave `mcpServers` |
+| VS Code (Copilot, modo agente) | `.vscode/mcp.json`, clave `servers` con `"type": "stdio"` |
+| Claude Code | `claude mcp add mcp-dj -- mcp-dj serve --web` |
+| Codex CLI | `codex mcp add mcp-dj -- mcp-dj serve --web` |
+
+Con `--web` el panel arranca en el mismo proceso, así la app de IA y el panel controlan el mismo automix.
+
 ## Qué hace
 
-- **Lee toda tu librería**: BPM, tonalidad (en Camelot), duración, género, rating, cue points, intro y outro, desde la base de Mixxx (`mixxxdb.sqlite`), la de VirtualDJ (`database.xml`) o carpetas con tags.
-- **Mejora los datos** con análisis open source (librosa): energía 1-10, loudness, primer beat, fin de intro e inicio de outro.
-- **Controla todo**: decks, mixer, EQ, filtro, loops, hot cues, efectos, sync, freno, spinback y stems (VirtualDJ).
-- **Recomienda** la siguiente canción: tempo (también a medio o doble tempo), tonalidad compatible, curva de energía (`warmup`, `peak`, `cooldown`, `wave`, `steady`) y género.
-- **Mezcla solo** con 10 estilos de transición que se alternan para no sonar monótono.
-- **Pocas fichas (tokens)**: cada herramienta responde con unas líneas de texto, no con volcados JSON.
+- Lee tu librería desde la base de Mixxx (`mixxxdb.sqlite`), la de VirtualDJ (`database.xml`) o carpetas con tags: BPM, tonalidad en notación Camelot, duración, género, rating, cue points, intro y outro.
+- Completa los datos con librosa: energía de 1 a 10, loudness, primer beat, fin de la intro e inicio del outro.
+- Controla decks, mixer, EQ, filtro, loops, hot cues, efectos, sync, freno, spinback y, en VirtualDJ, stems.
+- Recomienda la siguiente canción según el tempo (también a medio o doble tempo), una tonalidad compatible, la curva de energía (`warmup`, `peak`, `cooldown`, `wave`, `steady`) y el género.
+- Mezcla solo con 10 estilos de transición que va alternando.
+- Gasta pocos tokens: cada herramienta responde con unas pocas líneas de texto en vez de volcar JSON.
 
 ```
 Mixxx xf+0.00
@@ -69,66 +84,84 @@ autopilot ON (ready) flow=peak | next: ... via bass_swap at 64s
 | `dj_deck` | Un deck: volumen, EQ, filtro, bpm, play, sync, loops, hot cues, freno, stems (con fundido opcional) |
 | `dj_mixer` | Crossfader y volumen master |
 | `dj_fx` | Unidades de efectos |
-| `dj_library` | Buscar: texto y filtros `bpm:90-100 key:8A genre:salsa energy:6-9` |
+| `dj_library` | Buscar por texto y filtros como `bpm:90-100 key:8A genre:salsa energy:6-9` |
 | `dj_track` | Todos los datos de una canción |
 | `dj_load` | Cargar una canción en un deck |
-| `dj_suggest` | Mejores siguientes canciones, con la razón |
+| `dj_suggest` | Las mejores siguientes canciones, con la razón |
 | `dj_transition` | Mezclar ahora con un estilo |
-| `dj_autopilot` | DJ automático: on/off, mezclar ya, cola, flujo, géneros, estilos |
+| `dj_autopilot` | DJ automático: encender o apagar, mezclar ya, cola, flujo, géneros, estilos |
 | `dj_analyze` | Analizar la librería con librosa |
 | `dj_raw` | Avanzado: cualquier control de Mixxx o VDJScript |
 
 ### Estilos de transición
 
-`blend` (EQ larga con cambio de bajos) · `bass_swap` · `filter` (pasa-altos / pasa-bajos) · `echo_out` · `loop_roll` (1 → 1/8 de beat) · `brake` · `spinback` · `cut` (corte en la frase) · `drop_swap` · `stem_swap` (voz de una sobre la instrumental de otra; solo VirtualDJ). Entre géneros latinos se usan más cortes, ecos y cambios de bajos; si el tempo cambia más de 8 % se usan estilos que no necesitan sync. Nunca repite los dos últimos.
+`blend` (EQ larga con cambio de bajos) · `bass_swap` · `filter` (pasa-altos o pasa-bajos) · `echo_out` · `loop_roll` (de 1 a 1/8 de beat) · `brake` · `spinback` · `cut` (corte en la frase) · `drop_swap` · `stem_swap` (la voz de una sobre la instrumental de otra, solo VirtualDJ).
+
+Entre géneros latinos usa más cortes, ecos y cambios de bajos. Si el tempo cambia más de un 8 %, elige estilos que no necesitan sync. Nunca repite ninguno de los dos últimos estilos.
 
 ## Cómo se conecta con cada programa
 
 ```
-Claude / tu IA ──MCP──► mcp-dj ──► Mixxx      : SysEx por loopMIDI ↔ script MCP_Bridge.js (mapeo de controlador)
-                          │   └──► VirtualDJ  : HTTP local ↔ plugin "MCP Bridge" (gratis, de este repo)
-                          │                     o el plugin oficial "Network Control" (licencia Pro)
-                          └── panel web + chat (127.0.0.1:8765)
+tu IA ──MCP──► mcp-dj ──► Mixxx      : SysEx por loopMIDI ↔ script MCP_Bridge.js (mapeo de controlador)
+                 │   └──► VirtualDJ  : HTTP local ↔ plugin "MCP Bridge" (gratis, de este repo)
+                 │                     o el plugin oficial "Network Control" (licencia Pro)
+                 └── panel web + chat (127.0.0.1:8765)
 ```
 
-- **Mixxx** no tiene API externa, pero sus mapeos de controlador son JavaScript con acceso a todos los controles. `MCP_Bridge.js` actúa como una controladora virtual y convive con tu controladora física. Para cargar una canción, mcp-dj escribe en el buscador de Mixxx (`location:"archivo"`), porque Mixxx no deja cargar por ruta desde un script.
-- **VirtualDJ** se maneja con VDJScript. Su plugin oficial *Network Control* pide licencia Pro, así que este repo trae **su propio plugin** (`vdj_plugin/`, C++ con el SDK público de VirtualDJ) que abre el mismo tipo de servidor HTTP local. Se carga como efecto master. Detalles: [docs/VIRTUALDJ.md](docs/VIRTUALDJ.md).
+Mixxx no tiene API externa, pero sus mapeos de controlador son JavaScript y pueden tocar todos los controles. `MCP_Bridge.js` hace de controladora virtual y convive con tu controladora física. Mixxx no deja cargar una canción por ruta desde un script, así que mcp-dj escribe en su buscador (`location:"archivo"`).
 
-## El chat
+VirtualDJ se maneja con VDJScript. Su plugin oficial Network Control pide licencia Pro, por eso este repo trae su propio plugin (`vdj_plugin/`, en C++ con el SDK público de VirtualDJ), que abre el mismo tipo de servidor HTTP local. Se carga como efecto master. Los detalles están en [docs/VIRTUALDJ.md](docs/VIRTUALDJ.md).
 
-En `mcp-dj web` (o `mcp-dj serve --web` junto a Claude) eliges en **Ajustes de la IA**:
+## El chat del panel
 
-- **Sin IA**: órdenes cortas (`estado`, `sugiere`, `pon dembow en B`, `mezcla eco`, `automix on`, `flujo peak`, `solo cumbia`). Gratis.
-- **Claude**: SDK oficial `anthropic`, modelo `claude-opus-5-6` por defecto, con el respaldo automático del servidor activado (`fallbacks="default"`). Claude Opus 5.6 requiere retención de datos de 30 días. Credenciales: `ant auth login   # o define ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`, o pega una API key en el panel (se guarda solo en tu navegador).
-- **Modelo local**: Ollama o LM Studio (endpoint compatible con OpenAI), por ejemplo `qwen2.5:7b`.
+Abre `mcp-dj web` (o `mcp-dj serve --web` si lo usas junto a una app de IA) y elige el proveedor en Ajustes de la IA. La API key que pegues ahí se guarda solo en tu navegador.
 
-## Estado: qué está probado
+| Proveedor | Qué necesitas |
+|---|---|
+| Sin IA | Nada. Entiende órdenes cortas como `estado`, `sugiere`, `pon dembow en B`, `mezcla eco`, `automix on`, `flujo peak` o `solo cumbia`. |
+| Claude | El SDK oficial `anthropic` (incluido en `[all]`). Usa `claude-opus-5-6` por defecto, con el respaldo automático del servidor activado (`fallbacks="default"`); ese modelo requiere retención de datos de 30 días. Credenciales: `ant auth login` ([CLI `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)), la variable `ANTHROPIC_API_KEY` o la key pegada en el panel. |
+| OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI | El nombre de un modelo que use herramientas (function calling) y tu API key, en el panel o en `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY` o `XAI_API_KEY`. |
+| Ollama, LM Studio | El servidor local encendido. En Ollama, si no escribes modelo, usa `qwen2.5:7b`. |
+| Otro | Cualquier servidor compatible con la API de OpenAI (vLLM, llama.cpp, un proxy propio): pon su URL y el modelo. Este modo nunca lee las variables de entorno de otros proveedores. |
+
+Estos proveedores, menos Claude, usan la API de chat de OpenAI con la librería estándar de Python, así que no hace falta instalar ningún paquete extra. También puedes dejarlo fijo en `config.toml`:
+
+```toml
+[chat]
+provider = "gemini"        # anthropic | openai | gemini | openrouter | groq | deepseek | mistral | xai | ollama | lmstudio | custom | none
+model = "nombre-del-modelo"
+base_url = ""              # vacío = la URL del proveedor
+api_key_env = ""           # vacío = la variable habitual del proveedor
+```
+
+## Qué está probado
 
 | Parte | Estado |
 |---|---|
 | Mixxx 2.4 real (Linux, sin pantalla ni tarjeta de sonido): mapeo, carga, transiciones, automix | Probado |
 | Servidor MCP por stdio con el cliente oficial `mcp` | Probado |
-| Análisis librosa (BPM, tonalidad, primer beat) en pistas sintéticas | Probado |
+| Análisis con librosa (BPM, tonalidad, primer beat) en pistas sintéticas | Probado |
 | Plugin de VirtualDJ: servidor HTTP (compilado para Linux con un host falso) y orden interno de la DLL comparado con el de MSVC | Probado |
 | Backend de VirtualDJ contra un simulador del protocolo | Probado |
-| Instalador `uv tool install` y asistente `mcp-dj setup` (en Linux) | Probado |
-| Windows: loopMIDI, envío de teclas a Mixxx, Mixxx 2.6, `install.ps1` | **Sin probar** |
-| El plugin dentro de VirtualDJ real (y si la edición gratis lo carga) | **Sin probar** |
-| Llamadas reales a Claude o a un modelo local desde el chat | **Sin probar** |
+| Chat con proveedores compatibles con OpenAI contra un servidor falso: herramientas, errores de clave, variables de entorno | Probado |
+| Instalador `uv tool install` y asistente `mcp-dj setup` (en Linux), registro en Claude Desktop, Cursor y Gemini CLI con carpetas de prueba | Probado |
+| Windows: loopMIDI, envío de teclas a Mixxx, Mixxx 2.6, `install.ps1` | Sin probar |
+| El plugin dentro de VirtualDJ real, y si la edición gratis lo carga | Sin probar |
+| Llamadas reales a Claude, OpenAI, Gemini u otro proveedor, o a un modelo local, desde el chat | Sin probar |
 
-Si lo pruebas en Windows o VirtualDJ, abre un issue con lo que pasó.
+Si lo pruebas en Windows, en VirtualDJ o con algún proveedor, abre un issue contando qué pasó.
 
 ## Desarrollo
 
 ```bash
 pip install -e ".[all,dev]"
-pytest                       # 22 tests
+pytest
 sh vdj_plugin/build.sh       # recompila MCPBridgeVDJ.dll (MinGW-w64)
 ```
 
-Probar con Mixxx en Linux sin MIDI (como en los tests de integración): compila `tools/portmidi_shim/pmshim.c` como `libportmidi.so.0`, abre Mixxx con `LD_LIBRARY_PATH` apuntando ahí y usa `[mixxx] transport = "shim"`.
+Para probar con Mixxx en Linux sin MIDI, como en los tests de integración, compila `tools/portmidi_shim/pmshim.c` como `libportmidi.so.0`, abre Mixxx con `LD_LIBRARY_PATH` apuntando ahí y usa `[mixxx] transport = "shim"`.
 
-Estructura: `mcpdj/backends/` (mixxx, virtualdj, sim) · `mcpdj/mixxx_bridge/` (mapeo de Mixxx) · `vdj_plugin/` (plugin de VirtualDJ) · `mcpdj/automix/` (selector, transiciones, motor) · `mcpdj/tools.py` (herramientas) · `mcpdj/web.py` (panel) · `mcpdj/analysis.py` (librosa) · `mcpdj/setup_wizard.py` (asistente).
+Estructura: `mcpdj/backends/` (mixxx, virtualdj, sim) · `mcpdj/mixxx_bridge/` (mapeo de Mixxx) · `vdj_plugin/` (plugin de VirtualDJ) · `mcpdj/automix/` (selector, transiciones, motor) · `mcpdj/tools.py` (herramientas) · `mcpdj/chat.py` y `mcpdj/chat_openai.py` (chat y proveedores) · `mcpdj/web.py` (panel) · `mcpdj/analysis.py` (librosa) · `mcpdj/setup_wizard.py` (asistente).
 
 ## Licencia
 

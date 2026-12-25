@@ -28,7 +28,7 @@ python -m pip install --upgrade pip
 pip install -e ".[all]"
 ```
 
-`[all]` instala también el análisis (librosa) y Claude. Si solo quieres lo básico: `pip install -e .`
+`[all]` instala también el análisis (librosa) y el SDK de Claude. Las demás IAs no necesitan paquetes extra. Si solo quieres lo básico: `pip install -e .`
 
 Si PowerShell no deja activar el entorno: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -76,11 +76,23 @@ Análisis extra de la librería (energía, primer beat, intro y outro). Tarda un
 mcp-dj analyze
 ```
 
-## 7. Conectar con Claude
+## 7. Conectar con tu app de IA
 
-### Claude Desktop
+`mcp-dj setup` ya registra el servidor en las apps que encuentre: Claude Desktop, Cursor, Windsurf, Gemini CLI, LM Studio, Claude Code y Codex CLI. Si prefieres hacerlo a mano, o usas otra app con MCP, estos son los pasos.
 
-Edita `%APPDATA%\Claude\claude_desktop_config.json` (en Claude Desktop: Configuración > Desarrollador > Editar configuración) y agrega, con tu ruta real:
+### Claude Desktop, Cursor, Windsurf, Gemini CLI o LM Studio
+
+Todas usan el mismo bloque JSON; solo cambia el archivo:
+
+| App | Archivo |
+|---|---|
+| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` (Configuración > Desarrollador > Editar configuración) |
+| Cursor | `%USERPROFILE%\.cursor\mcp.json` |
+| Windsurf | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` |
+| Gemini CLI | `%USERPROFILE%\.gemini\settings.json` |
+| LM Studio | `%USERPROFILE%\.lmstudio\mcp.json` |
+
+Agrega esto con tu ruta real (si el archivo ya tiene otros servidores, añade solo la entrada `mcp-dj`):
 
 ```json
 {
@@ -93,17 +105,32 @@ Edita `%APPDATA%\Claude\claude_desktop_config.json` (en Claude Desktop: Configur
 }
 ```
 
-Reinicia Claude Desktop. Verás las herramientas `dj_*`. Prueba: "mira qué está sonando y recomiéndame la siguiente".
+Reinicia la app. Verás las herramientas `dj_*`. Prueba: "mira qué está sonando y recomiéndame la siguiente".
 
-### Claude Code
+### Claude Code y Codex CLI
 
 ```powershell
 claude mcp add mcp-dj -- C:\Users\TU_USUARIO\mcp-dj\.venv\Scripts\mcp-dj.exe serve --web
 ```
 
-`--web` abre además el panel en http://127.0.0.1:8765 dentro del mismo proceso, así Claude y el panel ven el mismo automix.
+```powershell
+codex mcp add mcp-dj -- C:\Users\TU_USUARIO\mcp-dj\.venv\Scripts\mcp-dj.exe serve --web
+```
 
-## 8. El panel con chat (sin Claude Desktop)
+### VS Code (modo agente de Copilot) y otras
+
+En VS Code, crea `.vscode\mcp.json` en tu carpeta de trabajo (o usa *MCP: Add Server*):
+
+```json
+{ "servers": { "mcp-dj": { "type": "stdio",
+  "command": "C:\\Users\\TU_USUARIO\\mcp-dj\\.venv\\Scripts\\mcp-dj.exe", "args": ["serve", "--web"] } } }
+```
+
+Cualquier otra app con MCP (Zed, Continue, ...) sirve igual: es un servidor stdio con ese comando y los argumentos `serve --web`.
+
+`--web` abre además el panel en http://127.0.0.1:8765 dentro del mismo proceso, así la IA y el panel ven el mismo automix.
+
+## 8. El panel con chat (sin otra app)
 
 ```powershell
 mcp-dj web
@@ -112,8 +139,10 @@ mcp-dj web
 Abre http://127.0.0.1:8765. En **Ajustes de la IA**:
 
 - **Sin IA**: órdenes cortas, escribe `ayuda`.
+- **OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral o xAI**: elige el proveedor, escribe el nombre de un modelo que use herramientas y pega tu API key (o define `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, etc.).
+- **Otro servidor compatible con OpenAI**: elige "Otro" y pon su URL, por ejemplo `http://127.0.0.1:8000/v1` para vLLM o llama.cpp.
 - **Claude**: ejecuta `ant auth login` una vez (o define `ANTHROPIC_API_KEY`), o pega tu API key en el panel. CLI `ant`: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-- **Modelo local**: instala Ollama (https://ollama.com), ejecuta `ollama pull qwen2.5:7b`, y en el panel pon la URL `http://127.0.0.1:11434/v1` y el modelo `qwen2.5:7b`. Con tu RTX 5070 corre bien un modelo de 7-14B.
+- **Ollama o LM Studio**: instala Ollama (https://ollama.com), ejecuta `ollama pull qwen2.5:7b` y elige Ollama en el panel; si no escribes modelo usa `qwen2.5:7b`. Con LM Studio, arranca su servidor local y escribe el nombre del modelo cargado. Con tu RTX 5070 corre bien un modelo de 7-14B.
 
 Mientras mcp-dj carga una canción en Mixxx, la ventana de Mixxx toma el foco un momento para escribir en su buscador: no escribas en otra ventana en ese segundo.
 

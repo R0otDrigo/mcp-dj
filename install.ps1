@@ -3,8 +3,8 @@
 #   irm https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.ps1 | iex
 #
 # Hace tres cosas: instala uv (gestor de Python de Astral) si falta, instala mcp-dj con todo
-# (análisis y Claude) usando su propio Python 3.12, y abre el asistente `mcp-dj setup`, que te
-# pregunta antes de cada cambio (mapeo de Mixxx, plugin de VirtualDJ, Claude Desktop/Code).
+# (análisis y SDK de Claude) usando su propio Python 3.12, y abre el asistente `mcp-dj setup`, que te
+# pregunta antes de cada cambio (mapeo de Mixxx, plugin de VirtualDJ, apps de IA con MCP).
 param(
     [string]$Repo = "R0otDrigo/mcp-dj",
     [string]$Branch = "main"
