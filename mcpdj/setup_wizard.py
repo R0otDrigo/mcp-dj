@@ -174,17 +174,38 @@ class Wizard:
             return [exe, "serve", "--web"]
         return [sys.executable, "-m", "mcpdj", "serve", "--web"]
 
-    def setup_claude_desktop(self) -> None:
+    @staticmethod
+    def json_clients() -> list[tuple[str, Path]]:
+        """MCP apps that keep their servers in a JSON file with an "mcpServers" object."""
+        home = Path.home()
         if os.name == "nt":
-            cfg = Path(os.environ.get("APPDATA", Path.home())) / "Claude" / "claude_desktop_config.json"
+            claude = Path(os.environ.get("APPDATA", home)) / "Claude" / "claude_desktop_config.json"
         elif sys.platform == "darwin":
-            cfg = Path.home() / "Library/Application Support/Claude/claude_desktop_config.json"
+            claude = home / "Library/Application Support/Claude/claude_desktop_config.json"
         else:
-            cfg = Path.home() / ".config/Claude/claude_desktop_config.json"
+            claude = home / ".config/Claude/claude_desktop_config.json"
+        return [
+            ("Claude Desktop", claude),
+            ("Cursor", home / ".cursor" / "mcp.json"),
+            ("Windsurf", home / ".codeium" / "windsurf" / "mcp_config.json"),
+            ("Gemini CLI", home / ".gemini" / "settings.json"),
+            ("LM Studio", home / ".lmstudio" / "mcp.json"),
+        ]
+
+    def setup_json_clients(self) -> None:
+        for name, cfg in self.json_clients():
+            self.add_to_json_client(name, cfg, quiet=name != "Claude Desktop")
+
+    def setup_claude_desktop(self) -> None:
+        name, cfg = self.json_clients()[0]
+        self.add_to_json_client(name, cfg)
+
+    def add_to_json_client(self, name: str, cfg: Path, quiet: bool = False) -> None:
         if not cfg.parent.exists():
-            self.say(WARN, "Claude Desktop no está instalado (o no se abrió nunca); lo salto.")
+            if not quiet:
+                self.say(WARN, f"{name} no está instalado (o no se abrió nunca); lo salto.")
             return
-        if not self.ask(f"¿Agrego mcp-dj a Claude Desktop ({cfg})?", True):
+        if not self.ask(f"¿Agrego mcp-dj a {name} ({cfg})?", True):
             return
         data = {}
         if cfg.exists():
@@ -197,16 +218,22 @@ class Wizard:
         cmd = self.server_command()
         data.setdefault("mcpServers", {})["mcp-dj"] = {"command": cmd[0], "args": cmd[1:]}
         cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        self.say(OK, "Listo. Reinicia Claude Desktop para ver las herramientas dj_*.")
+        self.say(OK, f"Listo. Reinicia {name} para ver las herramientas dj_*.")
 
     def setup_claude_code(self) -> None:
-        cmd = self.server_command()
-        line = ["claude", "mcp", "add", "mcp-dj", "--"] + cmd
-        if shutil.which("claude") and self.ask("¿Agrego mcp-dj a Claude Code?", True):
+        self.setup_cli_client("Claude Code", ["claude", "mcp", "add", "mcp-dj", "--"], always_note=True)
+
+    def setup_cli_clients(self) -> None:
+        self.setup_claude_code()
+        self.setup_cli_client("Codex CLI", ["codex", "mcp", "add", "mcp-dj", "--"])
+
+    def setup_cli_client(self, name: str, prefix: list[str], always_note: bool = False) -> None:
+        line = prefix + self.server_command()
+        if shutil.which(prefix[0]) and self.ask(f"¿Agrego mcp-dj a {name}?", True):
             r = subprocess.run(line, capture_output=True, text=True)
             self.say(OK if r.returncode == 0 else WARN, (r.stdout or r.stderr).strip() or "hecho")
-        else:
-            self.notes.append("Para Claude Code: " + " ".join(f'"{c}"' if " " in c else c for c in line))
+        elif always_note:
+            self.notes.append(f"Para {name}: " + " ".join(f'"{c}"' if " " in c else c for c in line))
 
     # ---------------------------------------------------------- run
     def run(self) -> int:
@@ -227,8 +254,11 @@ class Wizard:
                 text = self.set_value(text, "library", "folders", json.dumps([str(music)]))
         self.config_path.write_text(text, encoding="utf-8")
         self.say(OK, f"Configuración guardada en {self.config_path}")
-        self.setup_claude_desktop()
-        self.setup_claude_code()
+        self.setup_json_clients()
+        self.setup_cli_clients()
+        cmd = self.server_command()
+        self.notes.append("Para otra app con MCP (VS Code, Zed, Continue, ...): agrega un servidor stdio con el "
+                          "comando " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
         try:
             from . import analysis
             self.say(OK if analysis.available() else WARN,
