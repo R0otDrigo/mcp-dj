@@ -1,12 +1,12 @@
 # mcp-dj - instalación rápida en Windows
 #
-#   irm https://raw.githubusercontent.com/TU_USUARIO/mcp-dj/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.ps1 | iex
 #
 # Hace tres cosas: instala uv (gestor de Python de Astral) si falta, instala mcp-dj con todo
 # (análisis y Claude) usando su propio Python 3.12, y abre el asistente `mcp-dj setup`, que te
 # pregunta antes de cada cambio (mapeo de Mixxx, plugin de VirtualDJ, Claude Desktop/Code).
 param(
-    [string]$Repo = "TU_USUARIO/mcp-dj",
+    [string]$Repo = "R0otDrigo/mcp-dj",
     [string]$Branch = "main"
 )
 $ErrorActionPreference = "Stop"

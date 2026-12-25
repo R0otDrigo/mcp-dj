@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # mcp-dj - instalación rápida en Linux / macOS
-#   curl -LsSf https://raw.githubusercontent.com/TU_USUARIO/mcp-dj/main/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.sh | sh
 set -e
-REPO="${MCPDJ_REPO:-TU_USUARIO/mcp-dj}"
+REPO="${MCPDJ_REPO:-R0otDrigo/mcp-dj}"
 BRANCH="${MCPDJ_BRANCH:-main}"
 if ! command -v uv >/dev/null 2>&1; then
   echo "Instalando uv..."

@@ -7,7 +7,7 @@
 Abre **PowerShell** y pega:
 
 ```powershell
-irm https://raw.githubusercontent.com/TU_USUARIO/mcp-dj/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.ps1 | iex
 ```
 
 Instala [uv](https://docs.astral.sh/uv/) si falta, instala mcp-dj con su propio Python y abre el asistente `mcp-dj setup`, que te pregunta antes de cada cambio:
@@ -19,7 +19,7 @@ Instala [uv](https://docs.astral.sh/uv/) si falta, instala mcp-dj con su propio 
 Linux / macOS:
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/TU_USUARIO/mcp-dj/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.sh | sh
 ```
 
 Después:
@@ -39,7 +39,7 @@ En `claude_desktop_config.json`:
 
 ```json
 { "mcpServers": { "mcp-dj": { "command": "uvx",
-  "args": ["--from", "mcp-dj[all] @ https://github.com/TU_USUARIO/mcp-dj/archive/refs/heads/main.zip", "mcp-dj", "serve", "--web"] } } }
+  "args": ["--from", "mcp-dj[all] @ https://github.com/R0otDrigo/mcp-dj/archive/refs/heads/main.zip", "mcp-dj", "serve", "--web"] } } }
 ```
 
 Con pip, dentro de la carpeta del repo: `pip install -e ".[all]"` y luego `mcp-dj setup`.

@@ -1,6 +1,6 @@
 # Instalación en Windows, paso a paso
 
-**Atajo:** en PowerShell, `irm https://raw.githubusercontent.com/TU_USUARIO/mcp-dj/main/install.ps1 | iex` hace los pasos 3 a 7 por ti (con `mcp-dj setup`, que pregunta antes de cada cambio). Esta guía explica lo mismo a mano.
+**Atajo:** en PowerShell, `irm https://raw.githubusercontent.com/R0otDrigo/mcp-dj/main/install.ps1 | iex` hace los pasos 3 a 7 por ti (con `mcp-dj setup`, que pregunta antes de cada cambio). Esta guía explica lo mismo a mano.
 
 Probado en Linux con Mixxx real; en Windows los pasos siguen la documentación de cada programa pero no los pude ejecutar. Si algo falla, `mcp-dj doctor` dice en qué parte está el problema.
 
