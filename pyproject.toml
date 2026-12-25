@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mcp-dj"
 version = "0.1.0"
-description = "MCP server + AI chat to control Mixxx and VirtualDJ, with automatic mixing"
+description = "MCP server + AI chat (any provider) to control Mixxx and VirtualDJ, with automatic mixing"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

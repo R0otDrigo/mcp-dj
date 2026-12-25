@@ -43,10 +43,11 @@ decks = 2
 folders = []               # extra music folders to read (besides the program's database)
 
 [chat]
-provider = "none"          # anthropic | openai | ollama | none
-model = ""                 # e.g. claude-sonnet-5-6, gpt-4o-mini, llama3.1
-base_url = ""              # for openai-compatible servers (LM Studio, Ollama, OpenRouter)
-api_key_env = ""           # name of the environment variable holding the key
+# anthropic | openai | gemini | openrouter | groq | deepseek | mistral | xai | ollama | lmstudio | custom | none
+provider = "none"
+model = ""                 # the provider's model name; it must support tool calling
+base_url = ""              # empty = the provider's own URL; set it for "custom" or your own server
+api_key_env = ""           # empty = the provider's usual variable (OPENAI_API_KEY, GEMINI_API_KEY, ...)
 
 [web]
 port = 8765

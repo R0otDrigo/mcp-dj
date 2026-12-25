@@ -99,11 +99,14 @@ def start_web(app, tools, port: int = 8765) -> None:
                 self._json({"result": tools.call(body.get("name", ""), body.get("args") or {})})
             elif self.path == "/api/chat":
                 st = body.get("settings") or {}
+                provider = st.get("provider") or cfg.get("chat.provider", "none")
+                # config-file values belong to the config-file provider: never send them to another one
+                same = provider == cfg.get("chat.provider", "none")
                 settings = ChatSettings(
-                    provider=st.get("provider") or cfg.get("chat.provider", "none"),
-                    model=st.get("model") or cfg.get("chat.model", ""),
-                    base_url=st.get("base_url") or cfg.get("chat.base_url", ""),
-                    api_key=st.get("api_key") or _env_key(cfg),
+                    provider=provider,
+                    model=st.get("model") or (cfg.get("chat.model", "") if same else ""),
+                    base_url=st.get("base_url") or (cfg.get("chat.base_url", "") if same else ""),
+                    api_key=st.get("api_key") or (_env_key(cfg) if same else ""),
                     effort=st.get("effort") or "medium",
                 )
                 self._json(agent.ask(body.get("session", "web"), body.get("message", ""), settings))

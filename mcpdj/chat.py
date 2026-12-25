@@ -2,7 +2,8 @@
 
 Providers:
   * anthropic - Claude through the official `anthropic` SDK (pip install "mcp-dj[claude]")
-  * local     - any OpenAI-compatible local server (Ollama, LM Studio, llama.cpp), see chat_local.py
+  * openai, gemini, openrouter, groq, deepseek, mistral, xai, ollama, lmstudio, custom
+              - any AI with an OpenAI-compatible chat API, cloud or local; see chat_openai.py
   * none      - no AI: a small command parser in Spanish/English, always available
 """
 from __future__ import annotations
@@ -28,7 +29,7 @@ MAX_TOOL_ROUNDS = 8
 
 @dataclass
 class ChatSettings:
-    provider: str = "none"          # anthropic | local | none
+    provider: str = "none"          # anthropic | openai | gemini | ollama | ... | none
     model: str = ""
     base_url: str = ""
     api_key: str = ""
@@ -38,6 +39,7 @@ class ChatSettings:
 @dataclass
 class Session:
     history: list = field(default_factory=list)
+    family: str = ""                # "anthropic" or "openai": the two keep history in different shapes
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -54,13 +56,22 @@ class ChatAgent:
 
     def ask(self, sid: str, text: str, settings: ChatSettings) -> dict:
         s = self.session(sid)
+        from .chat_openai import resolve
         with s.lock:
             if settings.provider == "anthropic":
+                self._switch(s, "anthropic")
                 return self._claude(s, text, settings)
-            if settings.provider in ("local", "ollama", "openai"):
-                from .chat_local import ask_local
-                return ask_local(self.tools, s, text, settings, SYSTEM)
+            if resolve(settings.provider) or settings.base_url and settings.provider not in ("", "none"):
+                from .chat_openai import ask_openai
+                self._switch(s, "openai")
+                return ask_openai(self.tools, s, text, settings, SYSTEM)
             return {"reply": rule_based(self.tools, text), "tools": []}
+
+    @staticmethod
+    def _switch(s: Session, family: str) -> None:
+        if s.family != family:
+            s.history.clear()
+            s.family = family
 
     # ---------------------------------------------------------------- Claude
     def _claude(self, s: Session, text: str, st: ChatSettings) -> dict:
@@ -127,7 +138,8 @@ def _short(args: dict) -> str:
 
 HELP = ("Sin IA conectada entiendo órdenes cortas: estado · sugiere · busca <texto> · pon <texto> en A/B · "
         "mezcla [estilo] · automix on/off · flujo warmup|peak|cooldown|wave|steady · solo <género> · "
-        "cola <texto> · analiza. Para hablar libre, elige Claude o un modelo local en Ajustes.")
+        "cola <texto> · analiza. Para hablar libre, elige una IA en Ajustes (Claude, OpenAI, Gemini, "
+        "OpenRouter, Ollama u otra).")
 
 
 def rule_based(tools: DJTools, text: str) -> str:

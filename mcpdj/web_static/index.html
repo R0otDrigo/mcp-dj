@@ -87,10 +87,27 @@
   <details>
     <summary>Ajustes de la IA</summary>
     <label>Proveedor</label>
-    <select id="provider"><option value="none">Sin IA (órdenes cortas)</option><option value="anthropic">Claude (Anthropic)</option><option value="local">Modelo local (Ollama / LM Studio)</option></select>
-    <label>Modelo</label><input id="model" placeholder="claude-opus-5-6 · qwen2.5:7b">
-    <label>URL del servidor local</label><input id="base_url" placeholder="http://127.0.0.1:11434/v1">
-    <label>API key (se guarda solo en este navegador)</label><input id="api_key" type="password" placeholder="vacío = ant auth login / variable de entorno">
+    <select id="provider">
+      <option value="none">Sin IA (órdenes cortas)</option>
+      <optgroup label="En la nube">
+        <option value="anthropic">Claude (Anthropic)</option>
+        <option value="openai">OpenAI (ChatGPT)</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="openrouter">OpenRouter (cientos de modelos)</option>
+        <option value="groq">Groq</option>
+        <option value="deepseek">DeepSeek</option>
+        <option value="mistral">Mistral</option>
+        <option value="xai">xAI (Grok)</option>
+      </optgroup>
+      <optgroup label="En tu PC">
+        <option value="ollama">Ollama</option>
+        <option value="lmstudio">LM Studio</option>
+      </optgroup>
+      <option value="custom">Otro compatible con OpenAI (pon la URL)</option>
+    </select>
+    <label>Modelo (uno que use herramientas)</label><input id="model" placeholder="nombre del modelo, p. ej. qwen2.5:7b en Ollama">
+    <label>URL del servidor (vacío = la del proveedor)</label><input id="base_url" placeholder="solo para 'Otro' o un servidor propio">
+    <label>API key (se guarda solo en este navegador)</label><input id="api_key" type="password" placeholder="vacío = variable de entorno del proveedor">
     <div style="margin-top:8px"><button id="newChat">Nueva conversación</button></div>
   </details>
   <div id="log"><div class="msg ai">Hola, soy tu copiloto DJ. Pídeme una mezcla, recomendaciones o que lleve el set solo. Escribe "ayuda" para ver órdenes.</div></div>
@@ -182,7 +199,7 @@ $("#q").addEventListener("keydown", e => { if (e.key === "Enter") $("#qBtn").cli
 for (const k of ["provider","model","base_url","api_key"]) {
   const el = $("#" + k);
   fetch("/api/config").then(r => r.json()).then(c => { if (!localStorage["cfg_"+k] && c[k]) el.value = c[k]; });
-  if (localStorage["cfg_"+k]) el.value = localStorage["cfg_"+k];
+  if (localStorage["cfg_"+k]) el.value = localStorage["cfg_"+k] === "local" ? "ollama" : localStorage["cfg_"+k];
   el.onchange = () => localStorage["cfg_"+k] = el.value;
 }
 $("#newChat").onclick = () => fetch("/api/chat/reset", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({session: sid})}).then(() => $("#log").innerHTML = "");
