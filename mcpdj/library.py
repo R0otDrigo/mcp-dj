@@ -7,6 +7,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -34,6 +35,7 @@ class Track:
     intro: tuple[float, float] | None = None   # seconds (start, end)
     outro: tuple[float, float] | None = None
     first_beat: float | None = None
+    downbeat: bool = False       # first_beat is known to be the "one" of a bar
     cues: list[tuple[str, float]] = field(default_factory=list)  # (label, seconds)
     comment: str = ""
     source: str = ""             # mixxx / virtualdj / folder
@@ -56,6 +58,11 @@ class Track:
         d = asdict(self)
         d["key_name"] = keys.name(self.key) if self.key else None
         return {k: v for k, v in d.items() if v not in (None, "", [], 0, 0.0) or k in ("bpm",)}
+
+
+def fold(s: str) -> str:
+    """Lower case without accents, so 'reggaeton' finds 'Reggaetón'."""
+    return "".join(c for c in unicodedata.normalize("NFD", (s or "").lower()) if not unicodedata.combining(c))
 
 
 def fmt_time(sec: float | None) -> str:
@@ -313,8 +320,9 @@ GENRE_ENERGY = {
 
 
 class Library:
-    def __init__(self, tracks_loader, cache: AnalysisCache | None = None, refresh_seconds: float = 30):
+    def __init__(self, tracks_loader, cache: AnalysisCache | None = None, refresh_seconds: float = 30, taste=None):
         self._loader = tracks_loader
+        self.taste = taste
         self.cache = cache
         self.refresh_seconds = refresh_seconds
         self._tracks: list[Track] = []
@@ -329,6 +337,8 @@ class Library:
             if not force and self._tracks and time.time() - self._loaded_at < self.refresh_seconds:
                 return
             tracks = list(self._loader())
+            if self.taste:
+                self.taste.refresh()
             extra = self.cache.get_all() if self.cache else {}
             for t in tracks:
                 a = extra.get(t.path)
@@ -349,6 +359,8 @@ class Library:
                     if not t.duration and a.get("duration"):
                         t.duration = float(a["duration"])
                     t.analyzed = (t.analyzed + "+" if t.analyzed else "") + (a.get("tool") or "mcpdj")
+                if self.taste:
+                    self.taste.enrich(t)
                 if t.energy is None:
                     t.energy = heuristic_energy(t)
             self._tracks = tracks
@@ -399,18 +411,18 @@ class Library:
                 else:
                     genre = v
             else:
-                words.append(tok.strip('"').lower())
+                words.append(fold(tok.strip('"')))
         kc = keys.parse(key) if key else None
         res = []
         for t in self._tracks:
-            hay = f"{t.artist} {t.title} {t.genre} {t.comment} {Path(t.path).name}".lower()
+            hay = fold(f"{t.artist} {t.title} {t.genre} {t.comment} {Path(t.path).name}")
             if any(w not in hay for w in words):
                 continue
             if bpm and not (bpm[0] - 0.05 <= t.bpm <= bpm[1] + 0.05):
                 continue
             if kc and t.key != kc:
                 continue
-            if genre and genre.lower() not in t.genre.lower():
+            if genre and fold(genre) not in fold(t.genre):
                 continue
             if energy and (t.energy is None or not (energy[0] <= t.energy <= energy[1])):
                 continue
@@ -437,7 +449,7 @@ class Library:
 
 
 def heuristic_energy(t: Track) -> float:
-    g = (t.genre or "").lower()
+    g = fold(t.genre)
     base = next((v for k, v in GENRE_ENERGY.items() if k in g), 5)
     if t.bpm:
         b = t.bpm if t.bpm >= 70 else t.bpm * 2
@@ -447,8 +459,15 @@ def heuristic_energy(t: Track) -> float:
 
 def merged_loader(*loaders) -> Iterable[Track]:
     def load():
-        out = []
+        out, seen = [], set()
         for ld in loaders:
-            out.extend(ld())
+            for t in ld():
+                k = os.path.realpath(t.path)
+                if k in seen:
+                    continue  # same file in Mixxx's database and in a folder: the first loader wins
+                seen.add(k)
+                if t.source == "folder":
+                    t.id = f"f{len(out)}"  # ids restart in every folder
+                out.append(t)
         return out
     return load

@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass, field
 
 from .. import keys
-from ..library import Track
+from ..library import Track, fold
 
 FLOWS = {
     # name: energy change wanted per track
@@ -15,6 +15,8 @@ FLOWS = {
     "cooldown": -0.6,
     "wave": None,      # alternate up and down
 }
+
+FAR_TEMPO = 0.145
 
 
 @dataclass
@@ -26,6 +28,8 @@ class Context:
     max_tempo_change: float = 0.08                     # 8 % is about what sync handles cleanly
     allow_tempo_jumps: bool = True                     # allow genre/tempo changes with cut/echo styles
     step: int = 0
+    energy: tuple[float, float] | None = None          # preferred range (moment of the event)
+    taste: object = None                               # mcpdj.taste.Taste
 
 
 @dataclass
@@ -70,9 +74,11 @@ def target_energy(cur: float, ctx: Context) -> float:
 def score(cur: Track | None, cur_bpm: float, cand: Track, ctx: Context) -> Suggestion | None:
     if cand.path in ctx.avoid or (cur and cand.path == cur.path):
         return None
+    if ctx.taste and (ctx.taste.is_never(cand.path) or (cur and ctx.taste.bad_pair(cur.path, cand.path))):
+        return None
     if ctx.genres:
-        hay = f"{cand.genre} {cand.path}".lower()   # genre tag or a folder named after it
-        if not any(g.lower() in hay for g in ctx.genres):
+        hay = fold(f"{cand.genre} {cand.path}")   # genre tag or a folder named after it
+        if not any(fold(g) in hay for g in ctx.genres):
             return None
     pct, factor = tempo_match(cur_bpm, cand.bpm)
     if abs(pct) > ctx.max_tempo_change and not ctx.allow_tempo_jumps:
@@ -89,18 +95,27 @@ def score(cur: Track | None, cur_bpm: float, cand: Track, ctx: Context) -> Sugge
     te = target_energy(ce, ctx)
     s_energy = max(0.0, 1 - abs((cand.energy or 5.0) - te) / 4)
     if cur and cur.genre and cand.genre:
-        s_genre = 1.0 if cur.genre.lower() == cand.genre.lower() else 0.55
+        s_genre = 1.0 if fold(cur.genre) == fold(cand.genre) else 0.55
     else:
         s_genre = 0.7
     s_extra = 0.03 * min(5, cand.rating)
     if cand.artist and cand.artist in ctx.recent_artists[-3:]:
         s_extra -= 0.15
     total = 0.32 * s_tempo + 0.30 * s_key + 0.20 * s_energy + 0.15 * s_genre + s_extra
+    clash = ctx.taste.genre_clash(cur.genre, cand.genre) if ctx.taste and cur else 0.0
+    total -= 0.25 * clash
+    if ctx.energy and cand.energy is not None:
+        lo, hi = ctx.energy
+        total -= 0.12 * max(0.0, lo - cand.energy, cand.energy - hi)
+    if abs(pct) > FAR_TEMPO:
+        total -= 0.10          # hardly any style makes these sound good
     bits = [f"tempo {pct * 100:+.1f}%" + (f" x{factor:g}" if factor != 1 else ""), f"key {rel}"]
     if cand.energy is not None:
         bits.append(f"E{cand.energy - ce:+.0f}")
     if s_genre < 1 and cand.genre:
         bits.append(f"to {cand.genre}")
+    if clash:
+        bits.append("genres rarely liked together")
     return Suggestion(cand, round(total, 3), pct, factor, rel, ", ".join(bits))
 
 
