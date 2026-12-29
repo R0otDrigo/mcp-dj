@@ -1,0 +1,14 @@
+# Segunda capa: el oído de dj-auto (Beat This!) en CPU, en su propio Python 3.12.
+FROM localhost/djlab:base
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+RUN uv venv --python 3.12 /opt/djauto \
+ && uv pip install --python /opt/djauto/bin/python --no-cache --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchaudio==2.9.1 \
+ && uv pip install --python /opt/djauto/bin/python --no-cache "numpy<2.4" "numba>=0.62" scipy librosa soundfile pyyaml psutil beat-this demucs==4.1.0 python-stretch==0.3.1
+# La ventana de dj-auto (PySide6) y su salida de sonido
+RUN apt-get update && apt-get install -y --no-install-recommends libportaudio2 libegl1 libgl1 libdbus-1-3 libxkbcommon-x11-0 \
+      libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && uv pip install --python /opt/djauto/bin/python --no-cache "pyside6-essentials>=6.12.1" "sounddevice>=0.5.6"
+# Visor para ver Mixxx como ventana del escritorio
+RUN apt-get update && apt-get install -y --no-install-recommends virt-viewer && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# djlab — Mixxx + mcp-dj + dj-auto en un contenedor aislado (Podman sin root).
+# Del anfitrión solo ve, en modo lectura, los dos repos y la carpeta de música.
+set -euo pipefail
+NAME=djlab; IMG=localhost/djlab:latest; VOL=djlab-data
+LAB="$(dirname "$(readlink -f "$0")")"; REPO="$(dirname "$LAB")"
+DJAUTO="${DJLAB_DJAUTO:-$(dirname "$REPO")/dj-auto}"
+MUSICA="${DJLAB_MUSICA:-$HOME/Music/DJ}"
+
+corre() { [ "$(podman inspect -f '{{.State.Running}}' $NAME 2>/dev/null)" = true ]; }
+dentro() { podman exec -e HWLOC_HIDE_ERRORS=2 -e XDG_DATA_HOME=/data/share -e PYTHONPATH=/mcp-dj -e HOME=/data/home "$@"; }
+espera() { for _ in $(seq 60); do
+  dentro $NAME /opt/mcpdj/bin/python -c 'import json,urllib.request as u;assert json.load(u.urlopen("http://127.0.0.1:8765/api/state",timeout=3))["connected"]' 2>/dev/null && return 0; sleep 1; done; return 1; }
+
+case "${1:-ayuda}" in
+  construir)
+    podman build -t localhost/djlab:base -f "$LAB/Containerfile" "$LAB"
+    podman build -t $IMG -f "$LAB/Containerfile.ia" "$LAB"
+    podman build --no-cache -t localhost/djlab:bajar -f "$LAB/Containerfile.bajar" "$LAB" ;;
+  up)
+    podman image exists $IMG || "$0" construir
+    mkdir -p "$MUSICA"
+    extra=()
+    if [ "${2:-}" = --sonido ]; then 
+      extra=(-v "$XDG_RUNTIME_DIR/pulse/native:/tmp/pulse-anfitrion")
+      W="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-1}"
+      if [ -S "$W" ]; then extra+=(-v "$W:/tmp/wayland-anfitrion"); fi
+    fi
+    podman rm -f -t 3 $NAME >/dev/null 2>&1 || true
+    podman run -d --init --name $NAME --userns=keep-id --user "$(id -u):$(id -g)" \
+      --cap-drop=all --security-opt=no-new-privileges --shm-size=256m \
+      -v "$REPO:/mcp-dj:ro" -v "$DJAUTO:/djauto:ro" -v "$MUSICA:/musica:ro" -v $VOL:/data:U "${extra[@]}" \
+      -p 127.0.0.1:8765:8765 -p 127.0.0.1:6080:6080 -p 127.0.0.1:6081:6081 $IMG /mcp-dj/lab/entrada.sh >/dev/null
+    # Con sonido es un evento: que la laptop no se suspenda ni se bloquee mientras el contenedor viva
+    if [ ${#extra[@]} -gt 0 ] && command -v systemd-inhibit >/dev/null; then
+      setsid -f systemd-inhibit --what=idle:sleep --who=djlab --why="Música en vivo" podman wait $NAME >/dev/null 2>&1
+    fi
+    echo "Arrancando Mixxx…"
+    espera || { echo "Mixxx no contestó. Mira: djlab logs"; exit 1; }
+    "$0" abrir ;;
+  abrir)
+    echo "Panel:  http://127.0.0.1:8765"
+    echo "Mixxx:  http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale  (clave: $(podman exec $NAME cat /data/clave-vnc))" ;;
+  ventana)      # la ventana de dj-auto; prepara antes la música nueva (separa instrumentos)
+    corre || "$0" up
+    dentro -e DJ_AUTO_DATOS=/data/djauto -e PYTHONPATH=/djauto/src -e PYTHONDONTWRITEBYTECODE=1 $NAME \
+      /opt/djauto/bin/python /mcp-dj/lab/analizar_djauto.py --completa
+    podman exec -d $NAME /mcp-dj/lab/ventana.sh "${2:-}"
+    if [ "${2:-}" = --escritorio ]; then exit 0; fi
+    sleep 3
+    echo "dj-auto: http://127.0.0.1:6081/vnc.html?autoconnect=1&resize=scale  (clave: $(podman exec $NAME cat /data/clave-vnc))" ;;
+  escritorio)   # todo con sonido y en ventanas propias del escritorio, sin navegador
+    if ! podman exec $NAME test -S /tmp/wayland-anfitrion 2>/dev/null; then "$0" up --sonido; fi
+    podman exec -d $NAME /mcp-dj/lab/visor.sh
+    "$0" ventana --escritorio ;;
+  mcp)          # lo que lanza Claude: habla con el mcp-dj que ya está corriendo
+    corre || "$0" up >&2
+    exec podman exec -i -e PYTHONPATH=/mcp-dj -e XDG_DATA_HOME=/data/share $NAME \
+      /opt/mcpdj/bin/python -m mcpdj serve --attach http://127.0.0.1:8765 ;;
+  analizar)     # el oído de dj-auto (compás exacto) y luego la energía con librosa
+    dentro -e DJ_AUTO_DATOS=/data/djauto -e PYTHONPATH=/djauto/src -e PYTHONDONTWRITEBYTECODE=1 $NAME \
+      /opt/djauto/bin/python /mcp-dj/lab/analizar_djauto.py "${@:2}"
+    dentro $NAME /opt/mcpdj/bin/python -m mcpdj --config /data/mcpdj.toml analyze --workers 4 ;;
+  bajar)        # djlab bajar <Género> <enlace o archivo.txt>...  (solo este contenedor puede escribir en la música)
+    [ $# -ge 3 ] || { echo "Uso: djlab bajar <Género> <enlace|lista.txt>..."; exit 1; }
+    genero="$2"; shift 2
+    [[ "$genero" =~ ^[[:alnum:]][[:alnum:]\ _-]*$ ]] || { echo "El género solo lleva letras, números, espacios y guiones"; exit 1; }
+    podman image exists localhost/djlab:bajar || podman build -q -t localhost/djlab:bajar -f "$LAB/Containerfile.bajar" "$LAB"
+    mkdir -p "$MUSICA/$genero"
+    for x in "$@"; do if [ -f "$x" ]; then grep -vE '^[[:space:]]*(#|$)' "$x" || true; else printf '%s\n' "$x"; fi; done |
+    podman run --rm -i --userns=keep-id --user "$(id -u):$(id -g)" --cap-drop=all --security-opt=no-new-privileges \
+      -e HOME=/tmp -v "$MUSICA/$genero:/salida" localhost/djlab:bajar /opt/ytdlp/bin/yt-dlp --batch-file - \
+      --no-playlist --ignore-errors --no-overwrites --download-archive /salida/.bajadas.txt \
+      -f "bestaudio[audio_channels<=2]/bestaudio" -x --audio-format best --embed-metadata --parse-metadata "%(id&$genero|$genero)s:%(meta_genre)s" \
+      --match-filter "!is_live & duration < ${DJLAB_MAX_S:-900}" --sleep-interval 2 --max-sleep-interval 5 --no-progress \
+      -o "/salida/%(artist,creator,uploader)s - %(track,title)s.%(ext)s"
+    echo "En $MUSICA/$genero:"; ls "$MUSICA/$genero" ;;
+  grabar)       # graba N segundos de lo que suena
+    f="mezcla-$(date +%Y%m%d-%H%M%S).flac"
+    podman exec -e PULSE_SERVER=unix:/tmp/run/pulse-lab $NAME \
+      ffmpeg -v error -f pulse -i mezcla.monitor -t "${2:-60}" "/data/grabaciones/$f"
+    podman cp $NAME:/data/grabaciones/$f "${3:-.}/$f" && echo "${3:-.}/$f" ;;
+  test)   podman run --rm --network=none -v "$REPO:/mcp-dj:ro" -w /mcp-dj $IMG \
+            /opt/mcpdj/bin/python -m pytest -q -p no:cacheprovider "${@:2}" ;;
+  probar) dentro -e PATH=/usr/bin:/bin $NAME /opt/mcpdj/bin/python /mcp-dj/lab/prueba_set.py "${@:2}" ;;
+  logs)   podman exec $NAME sh -c 'tail -n 30 /data/logs/mixxx.log /data/logs/mcpdj.log' ;;
+  shell)  podman exec -it $NAME bash ;;
+  estado) podman ps -a --filter name="^$NAME\$" --format '{{.Names}}  {{.Status}}' ;;
+  stop)   podman stop -t 5 $NAME >/dev/null && echo Detenido. ;;
+  borrar)
+    read -rp "Borra el contenedor, sus votos, su análisis y sus grabaciones. Tu música y los repos no se tocan. ¿Seguro? [s/N] " r
+    [[ $r == [sS] ]] || exit 0
+    podman rm -f $NAME >/dev/null 2>&1 || true; podman volume rm -f $VOL >/dev/null; echo Borrado. ;;
+  *) echo "Uso: djlab up [--sonido] | abrir | ventana | escritorio | analizar | bajar <Género> <enlaces|lista.txt> | grabar [seg] [carpeta] | probar [estilos] | test | logs | shell | estado | stop | borrar | construir | mcp" ;;
+esac

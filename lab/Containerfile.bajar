@@ -1,0 +1,4 @@
+# Solo para `djlab bajar`: yt-dlp aparte, porque hay que actualizarlo seguido.
+FROM localhost/djlab:base
+ENV PATH=/opt/ytdlp/bin:/usr/bin:/bin
+RUN python3 -m venv /opt/ytdlp && /opt/ytdlp/bin/pip install --no-cache-dir "yt-dlp[default]" deno
