@@ -107,6 +107,11 @@ MCPBridge.r3 = function(x) {
     return Math.round(x * 1000) / 1000;
 };
 
+// Positions are a fraction of the song: 3 decimals would be 0.14 s off in a 4:38 track.
+MCPBridge.r7 = function(x) {
+    return Math.round(x * 1e7) / 1e7;
+};
+
 MCPBridge.deckGroup = function(d) {
     return "[Channel" + d + "]";
 };
@@ -153,7 +158,7 @@ MCPBridge.deckStatus = function(d) {
     };
     var eqGroup = "[EqualizerRack1_" + g + "_Effect1]";
     s.pl = gv("play");
-    s.pos = MCPBridge.r3(gv("playposition"));
+    s.pos = MCPBridge.r7(gv("playposition"));
     s.dur = MCPBridge.r3(gv("duration"));
     s.bpm = MCPBridge.r3(gv("bpm"));
     s.fbpm = MCPBridge.r3(gv("file_bpm"));
@@ -209,7 +214,7 @@ MCPBridge.exec = function(parts) {
     case "g":
         out = [];
         for (i = 1; i + 1 < parts.length; i += 2) {
-            out.push(MCPBridge.r3(engine.getValue(parts[i], parts[i + 1])));
+            out.push(MCPBridge.r7(engine.getValue(parts[i], parts[i + 1])));
         }
         return out.join(",");
     case "gp":

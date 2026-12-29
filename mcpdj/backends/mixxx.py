@@ -22,6 +22,8 @@ from ..transport import BridgeClient, Transport
 from .base import Backend, DeckState, MixState
 
 MIXER = "[Master]"
+# "Mixxx" when idle, but "Artist - Title | Mixxx" while a song plays
+TITLE = r"^Mixxx|\| Mixxx$"
 
 
 def ch(deck: int) -> str:
@@ -53,6 +55,10 @@ def loop_size(beats: float) -> str:
 class SearchLoader:
     """Types a search into Mixxx's library search box."""
 
+    # Set by the backend: puts the cursor in the search box and raises if it can't. Typing anywhere
+    # else would press Mixxx's keyboard shortcuts and move faders in the middle of a party.
+    focus_box = None
+
     def type_search(self, text: str) -> None:  # pragma: no cover - interface
         raise NotImplementedError
 
@@ -71,26 +77,37 @@ class XdotoolLoader(SearchLoader):
             self.env["DISPLAY"] = display
 
     def _x(self, *args: str) -> str:
-        return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True).stdout
+        try:
+            return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=3).stdout
+        except subprocess.TimeoutExpired:
+            return ""
 
     def _focus(self) -> None:
-        wins = self._x("search", "--name", "^Mixxx").split()
+        # Mixxx also has hidden helper windows with the same name: waiting for one of those blocks ~15 s
+        wins = self._x("search", "--onlyvisible", "--name", TITLE).split()
         if not wins:
             raise RuntimeError("Mixxx window not found")
-        self._x("windowactivate", "--sync", wins[-1])
+        if self._x("getactivewindow").strip() not in wins:
+            self._x("windowactivate", "--sync", wins[-1])
 
     def type_search(self, text: str) -> None:
         self._focus()
-        self._x("key", "--clearmodifiers", "ctrl+f")
-        time.sleep(0.15)
+        self._box()
         self._x("key", "--clearmodifiers", "ctrl+a")
         self._x("type", "--delay", "4", text)
         time.sleep(0.6)  # Mixxx filters after a short debounce
         self._x("key", "Return")
         time.sleep(0.3)
 
+    def _box(self) -> None:
+        if self.focus_box:
+            self.focus_box()
+        else:
+            self._x("key", "--clearmodifiers", "ctrl+f")
+            time.sleep(0.15)
+
     def clear_search(self) -> None:
-        self._x("key", "--clearmodifiers", "ctrl+f")
+        self._box()
         self._x("key", "--clearmodifiers", "ctrl+a")
         self._x("key", "BackSpace")
         self._x("key", "Escape")
@@ -142,7 +159,7 @@ class WindowsLoader(SearchLoader):
             if n and self.user32.IsWindowVisible(hwnd):
                 buf = self.ct.create_unicode_buffer(n + 1)
                 self.user32.GetWindowTextW(hwnd, buf, n + 1)
-                if buf.value.startswith("Mixxx"):
+                if re.search(TITLE, buf.value):
                     found.append(hwnd)
             return True
 
@@ -160,8 +177,7 @@ class WindowsLoader(SearchLoader):
     def type_search(self, text: str) -> None:
         VK_CONTROL, VK_RETURN = 0x11, 0x0D
         self._focus()
-        self._combo(VK_CONTROL, ord("F"))
-        time.sleep(0.15)
+        self._box()
         self._combo(VK_CONTROL, ord("A"))
         for chx in text:
             self._send(scan=ord(chx), flags=4)          # KEYEVENTF_UNICODE
@@ -170,8 +186,15 @@ class WindowsLoader(SearchLoader):
         self._key(VK_RETURN)
         time.sleep(0.3)
 
+    def _box(self) -> None:
+        if self.focus_box:
+            self.focus_box()
+        else:
+            self._combo(0x11, ord("F"))
+            time.sleep(0.15)
+
     def clear_search(self) -> None:
-        self._combo(0x11, ord("F"))
+        self._box()
         self._combo(0x11, ord("A"))
         self._key(0x08)
         self._key(0x1B)
@@ -200,6 +223,8 @@ class MixxxBackend(Backend):
         self.client = BridgeClient(transport)
         self.loader = loader
         self.fx_echo_unit = fx_echo_unit
+        if loader is not None:
+            loader.focus_box = self.focus_search_box
         self._last_status: MixState | None = None
 
     # ---- low level
@@ -386,12 +411,26 @@ class MixxxBackend(Backend):
         elif a == "reset":
             self.call("p", eq_group(deck), "parameter1", 0.5, eq_group(deck), "parameter2", 0.5,
                       eq_group(deck), "parameter3", 0.5, qfx_group(deck), "super1", 0.5, g, "volume", 1)
-            self.call("s", g, "rate", 0, g, "pitch", 0)
+            self.call("s", g, "rate", 0, g, "pitch", 0, eq_group(deck), "button_parameter1", 0,
+                      eq_group(deck), "button_parameter2", 0, eq_group(deck), "button_parameter3", 0)
         else:
             raise ValueError(f"unknown action {a}")
         return "ok"
 
     # ---- loading
+    def focus_search_box(self) -> None:
+        for _ in range(20):
+            self.setv("[Library]", "focused_widget", 1)
+            # twice in a row: while Mixxx is still drawing its window the focus comes and goes
+            seen = []
+            for _ in range(2):
+                time.sleep(0.08)
+                seen.append(self.get("[Library]", "focused_widget"))
+            if seen == [1, 1]:
+                return
+            time.sleep(0.1)
+        raise RuntimeError("Mixxx's search box did not take the keyboard (is a dialog open, or another window in front?)")
+
     @staticmethod
     def search_text(track: Track) -> str:
         """Mixxx search for one file. Uses only the longest plain-ASCII piece of the file name,
@@ -434,14 +473,21 @@ class MixxxBackend(Backend):
                     break
         # start clean: Mixxx keeps sync/tempo of the previous track on the deck
         self.call("s", g, "sync_enabled", 0, g, "rate", 0)
-        self.loader.type_search(self.search_text(track))
-        self.press(g, "LoadSelectedTrackAndPlay" if play else "LoadSelectedTrack")
+        def ask() -> None:
+            self.loader.type_search(self.search_text(track))
+            self.press(g, "LoadSelectedTrackAndPlay" if play else "LoadSelectedTrack")
+
+        ask()
+        again = time.time() + 2.5      # nothing arrived by then: the search missed, ask once more
         verdict = None
         t0 = time.time()
         while time.time() - t0 < 6:
             time.sleep(0.15)
             try:
                 if not self.get(g, "track_loaded"):
+                    if again and time.time() > again:
+                        again = 0
+                        ask()
                     continue
                 verdict = self._matches(deck, track)
             except Exception:  # noqa: BLE001
@@ -455,12 +501,47 @@ class MixxxBackend(Backend):
         if verdict is False:
             self.loaded.pop(deck, None)
             raise RuntimeError(f"Mixxx loaded a different track than {track.label} (search matched another file)")
+        if not self.get(g, "track_loaded"):
+            raise RuntimeError(f"Mixxx did not load {track.label}")
         self.loaded[deck] = track
         if verdict is None:
             return f"loaded {track.label} on deck {deck} (not confirmed yet)"
         return f"loaded {track.label} on deck {deck}"
 
     # ---- effects
+    def prepare_style(self, style: str) -> None:
+        if style == "echo_out":
+            self.ensure_echo()
+
+    def ensure_echo(self) -> bool:
+        """Mixxx starts with empty effect units, and then echo_out has no echo at all. If the unit is
+        empty, load Echo in it. Scripts can't read effect names, but Echo is the only built-in effect
+        with 4 knobs, 2 switches, a half-beat delay and feedback. What the user loaded is left alone."""
+        unit = self.fx_echo_unit
+        slot = f"[EffectRack1_EffectUnit{unit}_Effect1]"
+        if self.get(slot, "loaded_effect"):
+            if self.call("g", slot, "num_parameters", slot, "num_button_parameters") == "4,2":
+                self._open_echo(slot)
+            return True
+        # a unit is routed to a deck by default: turn that off or the echo would always sound
+        self.call("s", fx_unit(unit), "group_[Channel1]_enable", 0, fx_unit(unit), "group_[Channel2]_enable", 0)
+        for i in range(1, int(self.get("[Master]", "num_effectsavailable")) + 1):
+            self.setv(slot, "loaded_effect", i)
+            time.sleep(0.05)
+            vals = self.call("g", slot, "num_parameters", slot, "num_button_parameters",
+                             slot, "parameter1", slot, "parameter2").split(",")
+            knobs, switches, delay, feedback = (float(v) for v in vals)
+            if (knobs, switches, delay) == (4, 2, 0.5) and 0.5 < feedback < 0.9:
+                self._open_echo(slot)
+                return True
+        self.setv(slot, "loaded_effect", 0)
+        return False
+
+    def _open_echo(self, slot: str) -> None:
+        """Echo loads with its send knob closed (silent), and in dry/wet mode it would also turn the song down."""
+        u = fx_unit(self.fx_echo_unit)
+        self.call("s", slot, "enabled", 1, slot, "parameter4", 1, u, "enabled", 1, u, "mix_mode", 1)
+
     def fx(self, unit: int, deck: int | None = None, on: bool | None = None,
            mix: float | None = None, meta: float | None = None, effect: str | None = None) -> str:
         u = fx_unit(unit)
@@ -500,4 +581,4 @@ class MixxxBackend(Backend):
 
 
 def _num(v: float) -> str:
-    return f"{float(v):.5g}"
+    return f"{float(v):.8g}"

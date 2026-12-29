@@ -135,6 +135,9 @@ class Backend:
     def connected(self) -> bool:
         return True
 
+    def prepare_style(self, style: str) -> None:
+        """Called well before a transition, for anything slow the style needs (e.g. loading an effect)."""
+
     # ---- optional, default python-side implementations
     def get_param(self, deck: int, param: str) -> float:
         d = self.status().decks[deck - 1]
