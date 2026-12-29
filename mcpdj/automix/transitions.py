@@ -6,13 +6,15 @@ BPM and sleeps between steps (interruptible).
 """
 from __future__ import annotations
 
+import math
 import random
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from ..backends.base import Backend
+from ..backends.base import Backend, DeckState
+from ..library import fold
 
 Step = tuple[float, str, Callable[[], object]]   # (beat offset, label, action)
 
@@ -24,6 +26,8 @@ class Plan:
     steps: list[Step] = field(default_factory=list)
     sync: bool = True               # incoming deck syncs to outgoing
     description: str = ""
+    started: bool = False
+    abort: Callable[[], object] | None = None   # leaves the incoming deck clean if interrupted
 
     def at(self, beat: float, label: str, fn: Callable[[], object]) -> None:
         self.steps.append((beat, label, fn))
@@ -39,6 +43,7 @@ STYLES = {
     "spinback": "outgoing spins back, incoming drops",
     "cut": "hard cut on the phrase: outgoing out, incoming in on the same downbeat",
     "drop_swap": "incoming starts under the outgoing break with low cut, swap at the drop",
+    "fade": "plain crossfade with no beat matching (dinner music, waltz, ballads, live recordings)",
     "stem_swap": "vocals of outgoing over the instrumental of incoming (needs stems)",
 }
 NEEDS_SYNC = {"blend", "bass_swap", "filter", "drop_swap", "stem_swap"}
@@ -47,7 +52,7 @@ JUMP_STYLES = ["echo_out", "brake", "cut", "spinback", "loop_roll"]
 
 def default_bars(style: str) -> int:
     return {"blend": 16, "bass_swap": 8, "filter": 8, "echo_out": 2, "loop_roll": 2,
-            "brake": 1, "spinback": 1, "cut": 1, "drop_swap": 8, "stem_swap": 16}.get(style, 8)
+            "brake": 1, "spinback": 1, "cut": 1, "fade": 4, "drop_swap": 8, "stem_swap": 16}.get(style, 8)
 
 
 def build(style: str, be: Backend, out: int, inc: int, bars: int | None = None,
@@ -77,6 +82,22 @@ def build(style: str, be: Backend, out: int, inc: int, bars: int | None = None,
                 be.fx(fx_unit, deck=out, on=False)
             except Exception:  # noqa: BLE001
                 pass
+
+    def abort():
+        """Stopped half way: finish on the incoming deck instead of leaving it muffled."""
+        for k, v in (("volume", 1.0), ("eq_low", 0.5), ("filter", 0.5)):
+            be.ramp(inc, k, v, 0.4)      # a new ramp replaces the running one
+        for k, v in (("volume", 0.0), ("eq_low", 0.5), ("eq_high", 0.5), ("filter", 0.5)):
+            be.ramp(out, k, v, 0.4)
+        if stem := getattr(be, "stem", None):
+            for d in (out, inc):
+                stem(d, "vocal", 1.0)
+                stem(d, "instru", 1.0)
+        be.action(inc, "play")
+        time.sleep(0.5)
+        end_out()
+
+    p.abort = abort
 
     if style == "blend":
         p.at(0, "incoming in, bass cut", lambda: (be.set_param(inc, "eq_low", 0.0), be.set_param(inc, "volume", 0.0),
@@ -133,6 +154,12 @@ def build(style: str, be: Backend, out: int, inc: int, bars: int | None = None,
                                  be.action(inc, "play")))
         p.at(0.5, "done", end_out)
         p.beats = 0.5
+    elif style == "fade":
+        p.sync = False
+        p.at(0, "incoming fades in", lambda: (be.set_param(inc, "volume", 0.0), be.action(inc, "play"),
+                                              be.ramp(inc, "volume", 1.0, B * 0.6 * spb)))
+        p.at(B * 0.3, "outgoing fades out", rp(out, "volume", 0.0, B * 0.7))
+        p.at(B, "done", end_out)
     elif style == "drop_swap":
         p.at(0, "incoming under, low cut, quiet", lambda: (be.set_param(inc, "eq_low", 0.0), be.set_param(inc, "volume", 0.55),
                                                            be.action(inc, "play")))
@@ -160,16 +187,16 @@ def build(style: str, be: Backend, out: int, inc: int, bars: int | None = None,
 
 
 def choose_style(history: list[str], tempo_jump: bool, genre_from: str = "", genre_to: str = "",
-                 features: set[str] | None = None, rng: random.Random | None = None) -> str:
+                 features: set[str] | None = None, rng: random.Random | None = None, taste=None) -> str:
     """Pick a style that fits the situation and isn't the same as the last two."""
     rng = rng or random.Random()
     features = features or set()
-    g = f"{genre_from} {genre_to}".lower()
+    g = fold(f"{genre_from} {genre_to}")
     if tempo_jump:
-        weights = {"echo_out": 4, "cut": 3, "brake": 2, "spinback": 1.5, "loop_roll": 2}
+        weights = {"echo_out": 5, "loop_roll": 2, "cut": 1, "brake": 1, "spinback": 0.5}
     elif any(x in g for x in ("reggaeton", "dembow", "perreo", "cumbia", "salsa", "merengue", "bachata")):
-        weights = {"cut": 3, "echo_out": 2.5, "loop_roll": 2, "bass_swap": 2.5, "filter": 2,
-                   "drop_swap": 2, "blend": 1, "brake": 0.7, "spinback": 0.5}
+        weights = {"bass_swap": 3, "echo_out": 2.5, "blend": 2.5, "filter": 2, "drop_swap": 2,
+                   "loop_roll": 1.5, "cut": 0.8, "brake": 0.4, "spinback": 0.3}
     else:
         weights = {"blend": 4, "bass_swap": 3, "filter": 2.5, "drop_swap": 2, "echo_out": 1.5,
                    "loop_roll": 1, "cut": 0.8}
@@ -178,12 +205,31 @@ def choose_style(history: list[str], tempo_jump: bool, genre_from: str = "", gen
     if "brake" not in features:
         weights.pop("brake", None)
         weights.pop("spinback", None)
+    if taste:
+        weights = {k: w * taste.style_factor(k) for k, w in weights.items()}
     for h in history[-2:]:
         weights.pop(h, None)
     if not weights:
         weights = {"cut": 1}
     styles, w = zip(*weights.items())
     return rng.choices(styles, weights=w, k=1)[0]
+
+
+def wait_for_bar(d: DeckState, scale: float = 1.0, not_before: float | None = None) -> float:
+    """Real seconds until the outgoing deck reaches the start of a bar (at or after `not_before`,
+    in track seconds). The beat comes from the program's grid, the count from the first beat."""
+    if not d.bpm:
+        return 0.0
+    spb_file = 60.0 / (d.file_bpm or d.bpm)
+    real = spb_file * (d.file_bpm or d.bpm) / d.bpm / scale     # real seconds per beat
+    fb = d.track.first_beat if d.track else None
+    if fb is None:
+        return (1 - d.beat_phase) * real if d.beat_phase > 0.02 else 0.0
+    beat = round((d.pos - fb) / spb_file - d.beat_phase) + d.beat_phase   # beats since the first one
+    want = beat - 0.05
+    if not_before is not None:
+        want = max(want, (not_before - fb) / spb_file - 0.5)
+    return max(0.0, (4 * math.ceil(want / 4) - beat) * real)
 
 
 def run_plan(plan: Plan, be: Backend, out: int, start_at: float, stop: threading.Event,
@@ -193,7 +239,11 @@ def run_plan(plan: Plan, be: Backend, out: int, start_at: float, stop: threading
     spb = be.status().decks[out - 1].spb / getattr(be, "time_scale", 1.0)
     be.mixing = True
     try:
-        return _run(plan, be, start_at, stop, on_step, spb)
+        if _run(plan, be, start_at, stop, on_step, spb):
+            return True
+        if plan.started and plan.abort:
+            plan.abort()
+        return False
     finally:
         be.mixing = False
 
@@ -208,6 +258,7 @@ def _run(plan, be, start_at, stop, on_step, spb) -> bool:
             if now >= target:
                 break
             time.sleep(min(0.02, target - now))
+        plan.started = True
         try:
             fn()
         except Exception as e:  # noqa: BLE001

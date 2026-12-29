@@ -12,6 +12,32 @@ from ..library import Library, Track
 from . import selector, transitions
 
 
+# Moments of a wedding or event. Genres are left to whoever runs the night.
+QUICK = ["bass_swap", "echo_out", "loop_roll", "drop_swap", "filter"]
+MOMENTS: dict[str, dict] = {
+    "recepcion": {"flow": "steady", "energy": (2, 5), "styles": ["fade", "blend"], "max_play": None},
+    "cena": {"flow": "steady", "energy": (1, 5), "styles": ["fade"], "max_play": None},
+    "vals": {"flow": "steady", "energy": None, "styles": ["fade"], "max_play": None},
+    "fiesta": {"flow": "peak", "energy": (6, 10), "styles": [], "max_play": 170},
+    "hora_loca": {"flow": "peak", "energy": (7, 10), "styles": QUICK, "max_play": 80},
+    "cierre": {"flow": "cooldown", "energy": (3, 7), "styles": ["blend", "fade", "echo_out"], "max_play": None},
+}
+SETTLE_BEATS = 32      # after a mix the new song goes back to its own tempo over these beats
+
+
+def settle_tempo(be: Backend, deck: int) -> float:
+    """Let the deck that stays go back to its own tempo, little by little. Returns the seconds it takes.
+    Without this every song of the night keeps the tempo of the first one."""
+    d = be.status().decks[deck - 1]
+    if d.sync:
+        be.action(deck, "unsync")
+    if not d.file_bpm or not d.bpm or abs(d.bpm / d.file_bpm - 1) < 0.001:
+        return 0.0
+    secs = SETTLE_BEATS * d.spb / be.time_scale
+    be.ramp(deck, "bpm", d.file_bpm, secs)
+    return secs
+
+
 @dataclass
 class Settings:
     flow: str = "steady"
@@ -22,6 +48,8 @@ class Settings:
     min_play: float = 45.0         # seconds a track plays at least before mixing out
     max_play: float | None = None  # cut tracks short (e.g. 90 s for quick "TikTok" style sets)
     seed: int | None = None
+    energy: tuple[float, float] | None = None
+    moment: str = ""
 
 
 @dataclass
@@ -31,13 +59,19 @@ class Event:
 
 
 class Autopilot:
-    def __init__(self, backend: Backend, library: Library, settings: Settings | None = None):
+    def __init__(self, backend: Backend, library: Library, settings: Settings | None = None, taste=None):
+        self.taste = taste
+        self.last_mix: tuple[Track, Track, str] | None = None
+        self._asked_style: str | None = None   # what the person asked for in 'mix now'
+        self._start_at = 0.0                   # where the prepared song starts, in seconds
+        self._settling = 0.0                   # until when the playing deck is changing tempo
+        self.failures: dict[str, int] = {}     # loads that failed, by file
         self.be = backend
         self.lib = library
         self.s = settings or Settings()
         self.queue: deque[Track] = deque()
         self.history: list[Track] = []
-        self.seen: set[str] = set()            # every track heard this session (manual mixes too)
+        self.seen: dict[str, None] = {}        # oldest first, every track heard this session (manual mixes too)
         self.style_history: list[str] = []
         self.events: deque[Event] = deque(maxlen=200)
         self.rng = random.Random(self.s.seed)
@@ -55,6 +89,9 @@ class Autopilot:
 
     # ------------------------------------------------------------ public
     def log(self, text: str) -> None:
+        if self.events and self.events[-1].text == text:
+            self.events[-1].at = time.time()     # the same thing again: don't push the useful lines out
+            return
         self.events.append(Event(time.time(), text))
 
     def start(self) -> str:
@@ -76,7 +113,9 @@ class Autopilot:
 
     def mix_now(self, style: str | None = None) -> str:
         if style:
-            self.next_style = style
+            if style not in transitions.STYLES:
+                raise ValueError(f"unknown style {style}")
+            self._asked_style = style
         self._mix_now.set()
         if not self.running:
             self.start()
@@ -90,7 +129,8 @@ class Autopilot:
         return f"queued {track.label} (queue {len(self.queue)})"
 
     def status_text(self) -> str:
-        parts = [f"autopilot {'ON' if self.running else 'off'} ({self.state}) flow={self.s.flow}"]
+        parts = [f"autopilot {'ON' if self.running else 'off'} ({self.state}) flow={self.s.flow}"
+                 + (f" moment={self.s.moment}" if self.s.moment else "")]
         if self.s.genres:
             parts.append("genres=" + "/".join(self.s.genres))
         if self.next_track:
@@ -103,10 +143,21 @@ class Autopilot:
         return " | ".join(parts)
 
     # ------------------------------------------------------------ choosing
+    @property
+    def broken(self) -> set[str]:
+        """Files that failed twice. Once can be a hiccup of the program, not the file's fault."""
+        return {p for p, n in self.failures.items() if n >= 2}
+
+    def _load_failed(self, t: Track) -> None:
+        self.failures[t.path] = self.failures.get(t.path, 0) + 1
+        self._stop.wait(1.0)
+
     def context(self) -> selector.Context:
+        if self.taste:
+            self.taste.refresh()             # votes just given in dj-auto's window count right away
         return selector.Context(
             flow=self.s.flow, genres=self.s.genres,
-            avoid={t.path for t in self.history} | self.seen,
+            avoid=set(self.seen) | self.broken, energy=self.s.energy, taste=self.taste,
             recent_artists=[t.artist for t in self.history],
             step=len(self.history),
         )
@@ -119,15 +170,37 @@ class Autopilot:
         with self._lock:
             while self.queue:
                 t = self.queue.popleft()
-                s = selector.score(cur, cur_bpm, t, selector.Context(flow=self.s.flow))
-                if s:
+                s = selector.score(cur, cur_bpm, t, selector.Context(flow=self.s.flow))  # a request beats taste
+                if s and t.path not in self.broken:
                     return s
         sug = self.suggestions(cur, cur_bpm, n=3)
-        return sug[0] if sug else None
+        if sug:
+            return sug[0]
+        # Everything was played already: at a party a repeat beats silence. Longest ago first.
+        recent = set(list(self.seen)[-max(1, len(self.seen) // 2):])
+        for genres, avoid in ((self.s.genres, recent), ([], recent), ([], set())):
+            ctx = self.context()
+            ctx.genres, ctx.avoid = genres, avoid | self.broken
+            sug = selector.suggest(cur, cur_bpm, self.lib.tracks, ctx, n=1)
+            if sug:
+                self.log("no new tracks left: repeating" if genres or not self.s.genres
+                         else "no tracks left in " + "/".join(self.s.genres) + ": using other genres")
+                return sug[0]
+        self.failures.clear()      # better to try the bad ones again than to stop
+        return None
+
+    def set_moment(self, name: str) -> None:
+        if name not in MOMENTS:
+            raise ValueError(f"moment must be one of {', '.join(MOMENTS)}")
+        m = MOMENTS[name]
+        self.s.moment, self.s.flow, self.s.energy = name, m["flow"], m["energy"]
+        self.s.styles, self.s.max_play = list(m["styles"]), m["max_play"]
+        self._unprepare()      # what was ready belonged to the previous moment
+        self.log(f"moment: {name}")
 
     def _style_for(self, sug: selector.Suggestion, cur: Track | None) -> str:
-        if self.next_style and self.next_style in transitions.STYLES:
-            return self.next_style
+        if self._asked_style:
+            return self._asked_style
         allowed = self.s.styles
         jump = sug.needs_jump
         if allowed:
@@ -135,7 +208,7 @@ class Autopilot:
             pool = [s for s in pool if s not in self.style_history[-1:]] or pool
             return self.rng.choice(pool)
         return transitions.choose_style(self.style_history, jump, cur.genre if cur else "",
-                                        sug.track.genre, self.be.features, self.rng)
+                                        sug.track.genre, self.be.features, self.rng, self.taste)
 
     # ------------------------------------------------------------ loop
     def _playing_deck(self, decks: list[DeckState]) -> DeckState | None:
@@ -155,7 +228,8 @@ class Autopilot:
 
     def _prepare(self, cur: DeckState) -> None:
         other = 2 if cur.deck == 1 else 1
-        sug = self._pick(cur.track, cur.bpm)
+        bpm = cur.file_bpm if time.monotonic() < self._settling and cur.file_bpm else cur.bpm
+        sug = self._pick(cur.track, bpm)
         if not sug:
             self.log("no compatible track found")
             return
@@ -165,24 +239,25 @@ class Autopilot:
         try:
             msg = self.be.load(other, t, play=False)
         except Exception as e:  # noqa: BLE001
-            self.seen.add(t.path)  # don't try this file again
             self.state = "playing"
             self.log(f"could not load {t.label}: {e}")
+            self._load_failed(t)
             return
         self.log(msg)
         be = self.be
+        try:
+            be.prepare_style(style)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"could not prepare {style}: {e}")
         be.set_param(other, "volume", 0.0)
         be.action(other, "reset")
         be.set_param(other, "volume", 0.0)
         # start the incoming track at its intro start (first beat when known)
-        start = t.intro[0] if t.intro else (t.first_beat or 0.0)
-        if start > 0.05:
-            be.action(other, "seek", start)
-        else:
-            be.action(other, "seek", 0.0)
-        be.action(other, "quantize", 1)
+        start = t.first_beat if t.downbeat else t.intro[0] if t.intro else (t.first_beat or 0.0)
+        self._start_at = start if start > 0.05 else 0.0
+        self._cue_up(other)
         be.action(other, "keylock", 1)
-        if style in transitions.NEEDS_SYNC or not sug.needs_jump:
+        if style in transitions.NEEDS_SYNC or not (sug.needs_jump or style == "fade"):
             be.action(other, "sync")
         self.next_deck, self.next_track, self.next_style = other, t, style
         bars = self.s.bars or transitions.default_bars(style)
@@ -199,17 +274,30 @@ class Autopilot:
         self.state = "ready"
         self.log(f"next: {t.label} ({sug.reasons}) via {style} at {self.mix_at:.0f}s")
 
+    def _cue_up(self, deck: int) -> None:
+        """Needle on the first "one". Quantize off meanwhile: it would move the jump to another beat."""
+        self.be.action(deck, "quantize", 0)
+        self.be.action(deck, "seek", self._start_at)
+        self.be.action(deck, "quantize", 1)
+
     @staticmethod
     def _snap_to_bar(d: DeckState, t: float) -> float:
         fb = d.track.first_beat if d.track and d.track.first_beat is not None else \
             (d.intro[0] if d.intro else 0.0)
-        bar = 4 * 60.0 / (d.file_bpm or d.bpm or 120)  # bar length in track (file) seconds
+        beats = 16 if d.track and d.track.downbeat else 4     # whole phrases when the count is reliable
+        bar = beats * 60.0 / (d.file_bpm or d.bpm or 120)  # bar length in track (file) seconds
         n = max(0, round((t - fb) / bar))
         return fb + n * bar
 
-    def _do_mix(self, cur: DeckState) -> None:
+    def _do_mix(self, cur: DeckState, not_before: float | None = None) -> None:
         assert self.next_deck and self.next_track
         style = self.next_style or "cut"
+        if self._asked_style and self._asked_style != style:      # asked after this song was prepared
+            style = self._asked_style
+            self.be.prepare_style(style)
+            if style in transitions.NEEDS_SYNC:
+                self.be.action(self.next_deck, "sync")
+        self._asked_style = None
         bars = self.s.bars
         try:
             plan = transitions.build(style, self.be, cur.deck, self.next_deck, bars, self.s.fx_unit, cur.spb)
@@ -217,17 +305,22 @@ class Autopilot:
             self.log(str(e))
             plan = transitions.build("cut", self.be, cur.deck, self.next_deck, None, self.s.fx_unit, cur.spb)
             style = "cut"
-        # beat 0 = next beat boundary on the outgoing deck
+        # Mixxx goes back to its own cue point moments after loading: check the needle again
+        d = self.be.status().decks[self.next_deck - 1]
+        if not d.playing and abs(d.pos - self._start_at) > 0.02:
+            self._cue_up(self.next_deck)
+        # beat 0 = the start of a bar on the outgoing deck, so the two "ones" fall together
         st = self.be.status().decks[cur.deck - 1]
-        wait = (1 - st.beat_phase) * st.spb / self.be.time_scale if st.beat_phase > 0.02 else 0.0
+        wait = 0.0 if st.remaining < 4 else transitions.wait_for_bar(st, self.be.time_scale, not_before)
         self.state = f"mixing ({style})"
         self.log(f"mix {cur.track.label if cur.track else 'deck ' + str(cur.deck)} -> {self.next_track.label} [{style}]")
         ok = transitions.run_plan(plan, self.be, cur.deck, time.monotonic() + wait, self._stop,
                                   on_step=lambda s: self.log(f"  {style}: {s}"))
-        if not ok:
+        if not ok and not plan.started:
             return
         if cur.track:
             self.history.append(cur.track)
+            self.last_mix = (cur.track, self.next_track, style)
         try:
             if self.lib.cache:
                 self.lib.cache.log_play(self.next_track.path, self.next_deck, style)
@@ -236,19 +329,35 @@ class Autopilot:
         self.style_history.append(style)
         self.current_deck = self.next_deck
         self.be.set_param(self.current_deck, "volume", 1.0)
+        self._settling = time.monotonic() + settle_tempo(self.be, self.current_deck)
         self.next_deck = self.next_track = self.next_style = None
         self.mix_at = None
+        self.state = "playing" if self.running else "idle"
+
+    def _rescue(self) -> None:
+        """The song ended before the mix: play the one that was ready instead of leaving silence."""
+        d = self.next_deck
+        self.be.action(d, "unsync")
+        self.be.action(d, "reset")
+        self.be.action(d, "play")
+        self.log(f"the song ended early: straight to {self.next_track.label}")
+        self.current_deck, self.next_deck = d, None
+        self.next_track = self.next_style = self.mix_at = None
         self.state = "playing"
 
     def _start_first(self) -> None:
         t = self.queue.popleft() if self.queue else None
         if t is None:
-            sug = self.suggestions(None, 0, n=1)
+            sug = self._pick(None, 0)
             if not sug:
                 self.log("library is empty")
                 return
-            t = sug[0].track
-        self.be.load(1, t, play=False)
+            t = sug.track
+        try:
+            self.be.load(1, t, play=False)
+        except Exception:
+            self._load_failed(t)
+            raise
         self.be.action(1, "reset")
         self.be.set_crossfader(0.0)
         self.be.action(1, "play")
@@ -274,20 +383,25 @@ class Autopilot:
             return
         cur = self._playing_deck(ms.decks)
         if cur is None:
-            if self.state in ("playing", "ready", "idle", "waiting for program"):
+            if self.next_track and self.next_deck and ms.decks[self.next_deck - 1].loaded:
+                self._rescue()
+            elif self.state in ("playing", "ready", "idle", "waiting for program"):
                 self._start_first()
             return
         self.current_deck = cur.deck
         for d in ms.decks:
             if d.track and d.playing:
-                self.seen.add(d.track.path)
+                self.seen.pop(d.track.path, None)
+                self.seen[d.track.path] = None
         if self.state == "waiting for program":
             self.state = "playing"
         if self.next_track is None and (cur.pos > 5 or self._mix_now.is_set()):
             self._prepare(cur)
             return
         if self.next_track is not None and self.mix_at is not None:
-            due = cur.pos >= self.mix_at and cur.pos >= min(self.s.min_play, cur.duration * 0.5)
+            early = self.mix_at - 0.6 * self.be.time_scale     # the plan waits for the exact bar
+            due = cur.pos >= early and cur.pos >= min(self.s.min_play, cur.duration * 0.5)
             if self._mix_now.is_set() or due or cur.remaining < 4:
+                asked = self._mix_now.is_set()
                 self._mix_now.clear()
-                self._do_mix(cur)
+                self._do_mix(cur, None if asked else self.mix_at)
