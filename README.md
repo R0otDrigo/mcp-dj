@@ -4,6 +4,12 @@ Servidor [MCP](https://modelcontextprotocol.io) para manejar Mixxx y VirtualDJ c
 
 Funciona con la IA que prefieras. Cualquier app compatible con MCP (Claude, Cursor, VS Code, Gemini CLI, LM Studio y otras) ve las herramientas `dj_*`. El chat del panel habla con Claude, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, modelos locales con Ollama o LM Studio, o cualquier servidor compatible con la API de OpenAI. También tiene un modo sin IA.
 
+![Mixxx en plena mezcla: el automix sube la canción de la derecha y le cambia el bajo](docs/img/mixxx.png)
+
+![El panel web: qué suena, automix, momento del evento y votos](docs/img/panel.png)
+
+<sub>Las dos fotos son del [laboratorio](lab/README.md), con las canciones sintéticas que trae el repo.</sub>
+
 ## Instalación rápida (Windows)
 
 Abre PowerShell y pega:
@@ -60,13 +66,17 @@ mcp-dj es un servidor MCP por stdio. El comando es `mcp-dj serve --web` y sirve 
 
 Con `--web` el panel arranca en el mismo proceso, así la app de IA y el panel controlan el mismo automix.
 
+Para un evento, deja `mcp-dj web` encendido y conecta la IA con `mcp-dj serve --attach`: así cerrar la app de IA no detiene la música.
+
 ## Qué hace
 
 - Lee tu librería desde la base de Mixxx (`mixxxdb.sqlite`), la de VirtualDJ (`database.xml`) o carpetas con tags: BPM, tonalidad en notación Camelot, duración, género, rating, cue points, intro y outro.
 - Completa los datos con librosa: energía de 1 a 10, loudness, primer beat, fin de la intro e inicio del outro.
 - Controla decks, mixer, EQ, filtro, loops, hot cues, efectos, sync, freno, spinback y, en VirtualDJ, stems.
 - Recomienda la siguiente canción según el tempo (también a medio o doble tempo), una tonalidad compatible, la curva de energía (`warmup`, `peak`, `cooldown`, `wave`, `steady`) y el género.
-- Mezcla solo con 10 estilos de transición que va alternando.
+- Tiene momentos para eventos: `recepcion`, `cena`, `vals`, `fiesta`, `hora_loca` y `cierre`.
+- Aprende de tus votos con `dj_vote`. Si también usas dj-auto, reutiliza sus votos y su análisis de compases (`[djauto] folder` en `config.toml`). Con `teach = true`, tus votos también se suman a la memoria de dj-auto.
+- Mezcla solo con 11 estilos de transición que va alternando.
 - Gasta pocos tokens: cada herramienta responde con unas pocas líneas de texto en vez de volcar JSON.
 
 ```
@@ -89,15 +99,16 @@ autopilot ON (ready) flow=peak | next: ... via bass_swap at 64s
 | `dj_load` | Cargar una canción en un deck |
 | `dj_suggest` | Las mejores siguientes canciones, con la razón |
 | `dj_transition` | Mezclar ahora con un estilo |
-| `dj_autopilot` | DJ automático: encender o apagar, mezclar ya, cola, flujo, géneros, estilos |
+| `dj_autopilot` | DJ automático: encender o apagar, mezclar ya, cola, flujo, géneros, estilos, momento del evento |
+| `dj_vote` | Votar el último cambio (`good`, `bad`, `bad_pair`) o vetar una canción (`never`) |
 | `dj_analyze` | Analizar la librería con librosa |
 | `dj_raw` | Avanzado: cualquier control de Mixxx o VDJScript |
 
 ### Estilos de transición
 
-`blend` (EQ larga con cambio de bajos) · `bass_swap` · `filter` (pasa-altos o pasa-bajos) · `echo_out` · `loop_roll` (de 1 a 1/8 de beat) · `brake` · `spinback` · `cut` (corte en la frase) · `drop_swap` · `stem_swap` (la voz de una sobre la instrumental de otra, solo VirtualDJ).
+`blend` (EQ larga con cambio de bajos) · `bass_swap` · `filter` (pasa-altos o pasa-bajos) · `echo_out` · `loop_roll` (de 1 a 1/8 de beat) · `brake` · `spinback` · `cut` (corte en la frase) · `drop_swap` · `fade` (fundido sin sincronizar, para cenas y valses) · `stem_swap` (la voz de una sobre la instrumental de otra, solo VirtualDJ).
 
-Entre géneros latinos usa más cortes, ecos y cambios de bajos. Si el tempo cambia más de un 8 %, elige estilos que no necesitan sync. Nunca repite ninguno de los dos últimos estilos.
+Entre géneros latinos usa más cambios de bajos, ecos y mezclas largas. Si el tempo cambia más de un 8 %, elige estilos que no necesitan sync. Nunca repite ninguno de los dos últimos estilos.
 
 ## Cómo se conecta con cada programa
 
@@ -138,6 +149,7 @@ api_key_env = ""           # vacío = la variable habitual del proveedor
 
 | Parte | Estado |
 |---|---|
+| Mixxx 2.5 real en un contenedor ([lab/](lab/README.md)): carga con música sonando, compases alineados, eco, vuelta tras una caída | Probado con pistas sintéticas |
 | Mixxx 2.4 real (Linux, sin pantalla ni tarjeta de sonido): mapeo, carga, transiciones, automix | Probado |
 | Servidor MCP por stdio con el cliente oficial `mcp` | Probado |
 | Análisis con librosa (BPM, tonalidad, primer beat) en pistas sintéticas | Probado |
