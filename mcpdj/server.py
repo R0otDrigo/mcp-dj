@@ -1,7 +1,9 @@
 """MCP server (stdio). Works with the official `mcp` Python SDK 1.x (FastMCP) and 2.x (MCPServer)."""
 from __future__ import annotations
 
+import json
 import threading
+import urllib.request
 
 from .tools import SPECS, DJTools
 
@@ -70,9 +72,14 @@ def build_server(tools: DJTools):
     @tool
     def dj_autopilot(action: str, ref: str | None = None, flow: str | None = None, genres: str | None = None,
                      styles: str | None = None, bars: int | None = None, max_play: float | None = None,
-                     style: str | None = None) -> str:
+                     style: str | None = None, moment: str | None = None) -> str:
         return tools.call("dj_autopilot", {"action": action, "ref": ref, "flow": flow, "genres": genres,
-                                           "styles": styles, "bars": bars, "max_play": max_play, "style": style})
+                                           "styles": styles, "bars": bars, "max_play": max_play, "style": style,
+                                           "moment": moment})
+
+    @tool
+    def dj_vote(rate: str, ref: str | None = None) -> str:
+        return tools.call("dj_vote", {"rate": rate, "ref": ref})
 
     @tool
     def dj_analyze(scope: str = "missing", limit: int | None = None) -> str:
@@ -83,6 +90,27 @@ def build_server(tools: DJTools):
         return tools.call("dj_raw", {"command": command})
 
     return mcp
+
+
+class RemoteTools:
+    """Forwards every tool to an mcp-dj that is already running (`mcp-dj web`). The music and the
+    autopilot live there, so closing the AI app never stops the party."""
+
+    def __init__(self, url: str):
+        self.url = url.rstrip("/") + "/api/tool"
+
+    def call(self, name: str, args: dict | None = None) -> str:
+        req = urllib.request.Request(self.url, json.dumps({"name": name, "args": args or {}}).encode(),
+                                     {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)["result"]
+        except (OSError, ValueError, KeyError) as e:
+            return f"error: mcp-dj is not answering at {self.url} ({e}). Is `mcp-dj web` running?"
+
+
+def serve_attached(url: str) -> None:
+    build_server(RemoteTools(url)).run("stdio")
 
 
 def serve(app, web_port: int | None = None) -> None:

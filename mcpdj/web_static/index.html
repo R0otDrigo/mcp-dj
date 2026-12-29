@@ -58,12 +58,19 @@
     <div class="row" style="align-items:center">
       <button id="apBtn">Encender automix</button>
       <button data-tool="dj_autopilot" data-args='{"action":"next"}'>Mezclar ya</button>
+      <label>Momento <select id="moment"><option value="">—</option><option>recepcion</option><option>cena</option><option>vals</option><option>fiesta</option><option>hora_loca</option><option>cierre</option></select></label>
       <label>Flujo <select id="flow">
         <option>steady</option><option>warmup</option><option>peak</option><option>cooldown</option><option>wave</option>
       </select></label>
       <label>Géneros <input id="genres" placeholder="reggaeton, cumbia" size="18"></label>
       <label>Transición <select id="styleSel"><option value="auto">auto (variada)</option></select></label>
       <button id="mixStyle">Mezclar con esta</button>
+    </div>
+    <div class="row" style="align-items:center;margin-top:8px">
+      <span class="meta">¿Qué tal el último cambio?</span>
+      <button data-tool="dj_vote" data-args='{"rate":"good"}'>Buena</button>
+      <button data-tool="dj_vote" data-args='{"rate":"bad"}'>Mala</button>
+      <button data-tool="dj_vote" data-args='{"rate":"bad_pair"}'>No van juntas</button>
     </div>
     <div id="apState" class="meta" style="margin-top:8px;color:var(--dim)"></div>
   </div>
@@ -167,6 +174,7 @@ async function refresh() {
      (ap.next ? ` · sigue: ${ap.next} (${ap.next_style}${ap.mix_at ? ' a los ' + Math.round(ap.mix_at) + ' s' : ''})` : "") +
      (ap.queue.length ? ` · cola: ${ap.queue.join(" / ")}` : "");
   if (document.activeElement !== $("#flow")) $("#flow").value = ap.flow;
+  if (document.activeElement !== $("#moment")) $("#moment").value = ap.moment || "";
   $("#events").textContent = s.events.map(e => new Date(e.at*1000).toLocaleTimeString() + "  " + e.text).reverse().join("\n");
   $("#lib").textContent = s.library;
   const sel = $("#styleSel");
@@ -179,6 +187,7 @@ document.addEventListener("click", e => {
 });
 $("#apBtn").onclick = () => tool("dj_autopilot", {action: state?.autopilot.running ? "off" : "on",
                                   flow: $("#flow").value, genres: $("#genres").value});
+$("#moment").onchange = () => $("#moment").value && tool("dj_autopilot", {action:"set", moment: $("#moment").value}).then(r => addMsg("ai", r, []));
 $("#flow").onchange = () => tool("dj_autopilot", {action:"set", flow: $("#flow").value});
 $("#genres").onchange = () => tool("dj_autopilot", {action:"set", genres: $("#genres").value});
 $("#mixStyle").onclick = () => {

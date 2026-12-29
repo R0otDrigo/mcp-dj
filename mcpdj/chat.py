@@ -138,6 +138,7 @@ def _short(args: dict) -> str:
 
 HELP = ("Sin IA conectada entiendo órdenes cortas: estado · sugiere · busca <texto> · pon <texto> en A/B · "
         "mezcla [estilo] · automix on/off · flujo warmup|peak|cooldown|wave|steady · solo <género> · "
+        "momento recepcion|cena|vals|fiesta|hora_loca|cierre · buena · mala · no van juntas · gustos · "
         "cola <texto> · analiza. Para hablar libre, elige una IA en Ajustes (Claude, OpenAI, Gemini, "
         "OpenRouter, Ollama u otra).")
 
@@ -176,6 +177,12 @@ def rule_based(tools: DJTools, text: str) -> str:
     if m:
         on = (m.group(1) or "on") in ("on", "si", "sí")
         return tools.dj_autopilot("on" if on else "off")
+    m = re.match(r"momento\s+(.+)", t)
+    if m:
+        return tools.dj_autopilot("set", moment=re.sub(r"\s+", "_", m.group(1).strip()))
+    votes = {"buena": "good", "mala": "bad", "no van juntas": "bad_pair", "gustos": "status"}
+    if t.strip() in votes:
+        return tools.dj_vote(votes[t.strip()])
     m = re.match(r"(?:flujo|flow)\s+(\w+)", t)
     if m:
         return tools.dj_autopilot("set", flow=m.group(1))

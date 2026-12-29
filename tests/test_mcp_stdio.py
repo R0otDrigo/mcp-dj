@@ -39,4 +39,4 @@ def test_mcp_stdio_roundtrip(tmp_path):
                 return len(names)
 
     n = asyncio.run(asyncio.wait_for(run(), 60))
-    assert n == 12
+    assert n == 13

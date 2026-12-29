@@ -10,6 +10,7 @@ from typing import Any
 
 from . import keys
 from .automix import selector, transitions
+from .automix.engine import MOMENTS, settle_tempo
 from .backends.base import DECK_ACTIONS, DECK_PARAMS
 
 STEMS = ("stem_vocal", "stem_instru", "stem_bass", "stem_kick", "stem_hihat")
@@ -66,12 +67,19 @@ SPECS: list[dict[str, Any]] = [
          "from_deck": {"type": "integer"}, "to_deck": {"type": "integer"}}}},
     {"name": "dj_autopilot",
      "description": ("Automatic DJ. action: on|off|status|next (mix now)|queue (add ref)|clear|set. "
-                     "set accepts flow, genres (comma list), styles (comma list), bars, max_play (seconds per track)."),
+                     "set accepts flow, genres (comma list), styles (comma list), bars, max_play (seconds per track), "
+                     "moment (event preset: " + "|".join(MOMENTS) + "; it sets flow, energy, styles and max_play)."),
      "parameters": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["on", "off", "status", "next", "queue", "clear", "set"]},
          "ref": {"type": "string"}, "flow": {"type": "string"}, "genres": {"type": "string"},
          "styles": {"type": "string"}, "bars": {"type": "integer"}, "max_play": {"type": "number"},
-         "style": {"type": "string"}}, "required": ["action"]}},
+         "style": {"type": "string"}, "moment": {"type": "string", "enum": list(MOMENTS)}}, "required": ["action"]}},
+    {"name": "dj_vote",
+     "description": ("Teach it the person's taste. rate: good|bad (last transition), bad_pair (those two songs never "
+                     "together), never (ban ref, e.g. the couple's do-not-play list), allow (undo never), status."),
+     "parameters": {"type": "object", "properties": {
+         "rate": {"type": "string", "enum": ["good", "bad", "bad_pair", "never", "allow", "status"]},
+         "ref": {"type": "string"}}, "required": ["rate"]}},
     {"name": "dj_analyze",
      "description": "Analyze tracks with librosa (open source) to add energy, loudness, phrase points and missing BPM/key. scope: missing|all|status|<track ref>.",
      "parameters": {"type": "object", "properties": {"scope": {"type": "string", "default": "missing"},
@@ -213,14 +221,17 @@ class DJTools:
         if style == "auto":
             style = transitions.choose_style(self.ap.style_history, jump,
                                              d_out.track.genre if d_out.track else "",
-                                             d_in.track.genre if d_in.track else "", self.be.features)
+                                             d_in.track.genre if d_in.track else "", self.be.features,
+                                             taste=self.ap.taste)
+        self.be.prepare_style(style)
         plan = transitions.build(style, self.be, out, inc, bars, self.ap.s.fx_unit, d_out.spb)
         if plan.sync and not jump:
             self.be.action(inc, "sync")
         if not d_in.playing:
             self.be.set_param(inc, "volume", 0.0)
         stop = threading.Event()
-        wait = (1 - d_out.beat_phase) * d_out.spb / self.be.time_scale if d_out.beat_phase > 0.02 else 0.0
+        d_now = self.be.status().decks[out - 1]
+        wait = transitions.wait_for_bar(d_now, self.be.time_scale)
         self.ap.style_history.append(style)
         self.ap.log(f"manual {style}: deck {out} -> {inc}")
 
@@ -228,7 +239,10 @@ class DJTools:
             transitions.run_plan(plan, self.be, out, time.monotonic() + wait, stop,
                                  on_step=lambda s: self.ap.log(f"  {style}: {s}"))
             self.be.set_param(inc, "volume", 1.0)
+            settle_tempo(self.be, inc)
             self.ap.current_deck = inc
+            if d_out.track and d_in.track:
+                self.ap.last_mix = (d_out.track, d_in.track, style)
 
         self._mix_thread = threading.Thread(target=run, daemon=True)
         self._mix_thread.start()
@@ -237,8 +251,10 @@ class DJTools:
 
     def dj_autopilot(self, action: str, ref: str | None = None, flow: str | None = None,
                      genres: str | None = None, styles: str | None = None, bars: int | None = None,
-                     max_play: float | None = None, style: str | None = None) -> str:
+                     max_play: float | None = None, style: str | None = None, moment: str | None = None) -> str:
         ap = self.ap
+        if moment and action in ("on", "set"):
+            ap.set_moment(moment)
         if action == "on":
             self._apply(flow, genres, styles, bars, max_play)
             return ap.start() + " | " + ap.status_text()
@@ -275,6 +291,28 @@ class DJTools:
             s.bars = int(bars)
         if max_play is not None:
             s.max_play = float(max_play) or None
+
+    def dj_vote(self, rate: str, ref: str | None = None) -> str:
+        taste = self.ap.taste
+        if taste is None:
+            return "votes are not available"
+        if rate == "status":
+            return taste.text()
+        if rate in ("never", "allow"):
+            t = self.lib.get(ref or "") if ref else None
+            if not t:
+                return "track not found"
+            taste.never_play(t, undo=rate == "allow")
+            if rate == "never" and self.ap.next_track and self.ap.next_track.path == t.path:
+                self.ap._unprepare()
+            return f"{t.label}: {'will not play' if rate == 'never' else 'allowed again'}"
+        if rate not in ("good", "bad", "bad_pair"):
+            return "rate must be good, bad, bad_pair, never, allow or status"
+        if not self.ap.last_mix:
+            return "no transition to vote on yet"
+        a, b, style = self.ap.last_mix
+        taste.vote(a, b, style, rate == "good", bad_pair=rate == "bad_pair")
+        return f"saved: {a.label} -> {b.label} [{style}] {rate}"
 
     def dj_analyze(self, scope: str = "missing", limit: int | None = None) -> str:
         from . import analysis

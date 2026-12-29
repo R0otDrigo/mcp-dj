@@ -43,7 +43,7 @@ def state_json(app, tools) -> dict:
         sug = [{"error": str(e)}]
     return {
         "program": ms.program, "connected": ms.connected, "crossfader": ms.crossfader, "decks": decks,
-        "autopilot": {"running": ap.running, "state": ap.state, "flow": ap.s.flow, "genres": ap.s.genres,
+        "autopilot": {"running": ap.running, "state": ap.state, "flow": ap.s.flow, "moment": ap.s.moment, "genres": ap.s.genres,
                       "styles": ap.s.styles, "next": ap.next_track.label if ap.next_track else None,
                       "next_style": ap.next_style, "mix_at": ap.mix_at,
                       "queue": [t.label for t in list(ap.queue)[:8]]},
@@ -116,7 +116,7 @@ def start_web(app, tools, port: int = 8765) -> None:
             else:
                 self._send(404, b"not found", "text/plain")
 
-    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv = ThreadingHTTPServer((cfg.get("web.host", "127.0.0.1"), port), H)
     srv.serve_forever()
 
 

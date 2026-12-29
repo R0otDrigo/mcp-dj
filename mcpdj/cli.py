@@ -58,7 +58,7 @@ def cmd_doctor(args) -> int:
 def cmd_analyze(args) -> int:
     from . import analysis
 
-    app = App(Config.load(args.config))
+    app = App(Config.load(args.config), connect=False)
     paths = [t.path for t in app.library.tracks]
     if args.limit:
         paths = paths[: args.limit]
@@ -74,7 +74,11 @@ def cmd_analyze(args) -> int:
 
 
 def cmd_serve(args) -> int:
-    from .server import serve
+    from .server import serve, serve_attached
+
+    if args.attach:
+        serve_attached(args.attach)
+        return 0
 
     app = App(Config.load(args.config))
     serve(app, web_port=args.web)
@@ -110,6 +114,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the MCP server on stdio (for any MCP app: Claude, Cursor, VS Code, Gemini CLI, ...)")
     s.add_argument("--web", type=int, nargs="?", const=8765, help="also open the chat panel on this port")
+    s.add_argument("--attach", metavar="URL", nargs="?", const="http://127.0.0.1:8765",
+                   help="use an mcp-dj that is already running with `mcp-dj web`, so the music survives closing the AI app")
     s.set_defaults(fn=cmd_serve)
     w = sub.add_parser("web", help="run the chat panel alone")
     w.add_argument("--port", type=int)

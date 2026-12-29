@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .automix.engine import Autopilot, Settings
+from .taste import Taste
 from .library import (AnalysisCache, Library, default_mixxx_db, default_vdj_db, merged_loader,
                       read_folder, read_mixxx, read_virtualdj)
 
@@ -51,6 +52,10 @@ api_key_env = ""           # empty = the provider's usual variable (OPENAI_API_K
 
 [web]
 port = 8765
+
+[djauto]
+folder = ""                # folder of the dj-auto program: reuses its votes and its beat analysis (read only)
+data = ""                  # empty = the same folder; set it if dj-auto runs with DJ_AUTO_DATOS
 """
 
 
@@ -86,14 +91,17 @@ class Config:
 
 
 class App:
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, connect: bool = True):
         self.config = config
         self.program = config.get("program", "mixxx")
         self.cache = AnalysisCache(data_dir() / "analysis.sqlite")
-        self.library = Library(self._loader(), self.cache)
-        self.backend = self._backend()
+        self.taste = Taste(data_dir() / "votes.jsonl", config.get("djauto.folder"), config.get("djauto.data"),
+                           teach=bool(config.get("djauto.teach", False)))
+        self.library = Library(self._loader(), self.cache, taste=self.taste)
+        # reading or analyzing the library must not fight the running program for its port
+        self.backend = self._backend() if connect else None
         self.autopilot = Autopilot(self.backend, self.library, Settings(
-            fx_unit=int(config.get("mixxx.fx_echo_unit", 1))))
+            fx_unit=int(config.get("mixxx.fx_echo_unit", 1))), taste=self.taste)
 
     def _loader(self):
         loaders = []
